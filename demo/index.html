@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>knit-cloth — 3D WebGL Textile Physics &amp; Shader Demo</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #111110;
+        --surface: #191816;
+        --border: #2c2925;
+        --text: #ece8df;
+        --muted: #9b9488;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+      }
+      header, footer {
+        padding: 0.9rem 1.4rem;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem 1.25rem;
+      }
+      footer {
+        border-bottom: 0;
+        border-top: 1px solid var(--border);
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.05rem;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+      }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+      }
+      .group {
+        display: inline-flex;
+        gap: 0.25rem;
+        padding-right: 0.5rem;
+        border-right: 1px solid var(--border);
+      }
+      button, label.btn {
+        font: 500 0.78rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        padding: 0.45rem 0.65rem;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--muted);
+        cursor: pointer;
+      }
+      button:hover, label.btn:hover, button[aria-pressed="true"] {
+        color: var(--text);
+        border-color: #5c5346;
+        background: #24211c;
+      }
+      main {
+        position: relative;
+        display: grid;
+        place-items: center;
+        padding: 1rem;
+        min-height: 0;
+      }
+      knit-cloth {
+        width: min(94vw, 980px);
+        height: min(74vh, 620px);
+        aspect-ratio: auto;
+      }
+      .drop-overlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        place-items: center;
+        background: rgb(14 13 11 / 0.82);
+        border: 2px dashed #c89b44;
+        font: 500 1.1rem/1.4 ui-monospace, monospace;
+        pointer-events: none;
+      }
+      body.dragging .drop-overlay { display: grid; }
+      input[type="file"] { display: none; }
+      a { color: var(--text); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>knit-cloth</h1>
+      <div class="controls">
+        <div class="group" role="group" aria-label="Fabric craft">
+          <button type="button" data-fabric="knit" aria-pressed="true">Knit</button>
+          <button type="button" data-fabric="cross" aria-pressed="false">Cross-Stitch</button>
+          <button type="button" data-fabric="weave" aria-pressed="false">Weave</button>
+          <button type="button" data-fabric="filet" aria-pressed="false">Filet Lace</button>
+        </div>
+        <div class="group" role="group" aria-label="Hanging pins">
+          <button type="button" data-pins="rod" aria-pressed="true">Rod</button>
+          <button type="button" data-pins="corners" aria-pressed="false">2 Pins</button>
+          <button type="button" data-pins="frame" aria-pressed="false">4 Pins</button>
+        </div>
+        <div class="group" role="group" aria-label="Wind">
+          <button type="button" id="windBtn">Wind: Calm</button>
+          <button type="button" id="gustBtn">Gust</button>
+          <button type="button" id="resetBtn">Reset</button>
+        </div>
+        <label class="btn">
+          Drop / Upload Image
+          <input type="file" id="fileInput" accept="image/*" />
+        </label>
+      </div>
+    </header>
+
+    <main>
+      <knit-cloth
+        id="cloth"
+        fabric="knit"
+        pins="rod"
+        wind="calm"
+        theme="dark"
+        show-pins
+        zoomable
+      ></knit-cloth>
+    </main>
+
+    <footer>
+      <span>Drag cloth to lift &amp; fold · Click brass pins to unpin · Scroll for 12× macro yarn · Shift-drag to pan · Drop any PNG/JPG/SVG</span>
+      <span>Zero dependencies · MIT</span>
+    </footer>
+
+    <div class="drop-overlay">Drop an image to knit it in 3D</div>
+
+    <script type="module">
+      import "../dist/element.js";
+
+      const el = document.getElementById("cloth");
+      const fabricBtns = document.querySelectorAll("[data-fabric]");
+      const pinBtns = document.querySelectorAll("[data-pins]");
+      const windBtn = document.getElementById("windBtn");
+      const gustBtn = document.getElementById("gustBtn");
+      const resetBtn = document.getElementById("resetBtn");
+      const fileInput = document.getElementById("fileInput");
+
+      // Paint a crisp heraldic crest onto an offscreen canvas as the initial sample artwork
+      const art = document.createElement("canvas");
+      art.width = 144;
+      art.height = 90;
+      const ctx = art.getContext("2d");
+      ctx.fillStyle = "#17231e";
+      ctx.fillRect(0, 0, 144, 90);
+      // Border
+      ctx.strokeStyle = "#b8442c";
+      ctx.lineWidth = 4;
+      ctx.strokeRect(4, 4, 136, 82);
+      ctx.strokeStyle = "#d9b45c";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(8, 8, 128, 74);
+      // Night sky + crescent + sun/star
+      ctx.fillStyle = "#20334a";
+      ctx.fillRect(10, 10, 124, 34);
+      ctx.fillStyle = "#e8c86a";
+      ctx.beginPath();
+      ctx.arc(32, 24, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#20334a";
+      ctx.beginPath();
+      ctx.arc(35, 22, 6, 0, Math.PI * 2);
+      ctx.fill();
+      // Rolling meadow
+      ctx.fillStyle = "#3c6137";
+      ctx.beginPath();
+      ctx.moveTo(10, 52);
+      ctx.quadraticCurveTo(72, 36, 134, 52);
+      ctx.lineTo(134, 80);
+      ctx.lineTo(10, 80);
+      ctx.closePath();
+      ctx.fill();
+      // Cream heraldic diamond crest
+      ctx.fillStyle = "#efe6d2";
+      ctx.beginPath();
+      ctx.moveTo(72, 22);
+      ctx.lineTo(94, 46);
+      ctx.lineTo(72, 70);
+      ctx.lineTo(50, 46);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "#9d2d24";
+      ctx.beginPath();
+      ctx.moveTo(72, 31);
+      ctx.lineTo(84, 46);
+      ctx.lineTo(72, 61);
+      ctx.lineTo(60, 46);
+      ctx.closePath();
+      ctx.fill();
+      el.source = art;
+
+      fabricBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const style = btn.dataset.fabric;
+          el.setAttribute("fabric", style);
+          fabricBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        });
+      });
+
+      pinBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const preset = btn.dataset.pins;
+          el.setAttribute("pins", preset);
+          pinBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+        });
+      });
+
+      const winds = ["calm", "breeze", "gale"];
+      let windIdx = 0;
+      windBtn.addEventListener("click", () => {
+        windIdx = (windIdx + 1) % winds.length;
+        const w = winds[windIdx];
+        el.setAttribute("wind", w);
+        windBtn.textContent = "Wind: " + w[0].toUpperCase() + w.slice(1);
+      });
+      gustBtn.addEventListener("click", () => el.gust());
+      resetBtn.addEventListener("click", () => el.reset());
+
+      function loadFile(file) {
+        if (!file || !file.type.startsWith("image/")) return;
+        const url = URL.createObjectURL(file);
+        el.source = null;
+        el.setAttribute("cols", "144");
+        el.setAttribute("src", url);
+      }
+
+      fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0]));
+      window.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        document.body.classList.add("dragging");
+      });
+      window.addEventListener("dragleave", (e) => {
+        if (e.relatedTarget === null) document.body.classList.remove("dragging");
+      });
+      window.addEventListener("drop", (e) => {
+        e.preventDefault();
+        document.body.classList.remove("dragging");
+        loadFile(e.dataTransfer?.files?.[0]);
+      });
+    </script>
+  </body>
+</html>
