@@ -127,7 +127,16 @@ export const FABRIC_PHYSICS: Record<FabricStyle, FabricPhysics> = {
   },
 };
 
+export interface KnitClothOptions {
+  /** Vertices across the cloth (8–64, default 32). */
+  nx?: number;
+  /** Vertices down the cloth (8–48, default 20). */
+  ny?: number;
+}
+
 export interface ClothPointer {
+  /** Stable pointer identifier for simultaneous grabs. Defaults to 0. */
+  id?: number;
   /** World-space XY coordinates on the tapestry plane (x in [-1..1], y in [-h/2..h/2]) */
   x: number;
   y: number;
@@ -160,20 +169,40 @@ export const VERTEX_STRIDE = 9;
 const FIXED_DT = 1 / 120;
 const MAX_SUBSTEPS = 3;
 const MAX_SPEED = 1.65; // world units/sec cap for calm, weighty, non-jumpy cloth swings
+const MAX_GRABS = 4;
 const MAX_GRAB_STEP = 0.014;
 const SLEEP_STEPS = 30;
 
 // Spatial hash for self-collision
-const QUADS_X = CLOTH_NX - 1;
-const QUADS_Y = CLOTH_NY - 1;
-// Each vertex owns itself and up to three outgoing triangle edges.
-const SAMPLE_COUNT = CLOTH_NX * CLOTH_NY * 4;
 const HASH_SIZE = 4096;
 
+function gridSize(value: number | undefined, fallback: number, max: number) {
+  if (value === undefined || Number.isNaN(value)) return fallback;
+  return Math.max(8, Math.min(max, Math.round(value)));
+}
+
+// A grab is bound to one material patch for the lifetime of its pointer.
+class Grab {
+  id: number | undefined;
+  x = 0;
+  y = 0;
+  centerOffX = 0;
+  centerOffY = 0;
+  readonly weights: Float32Array;
+  readonly offX: Float32Array;
+  readonly offY: Float32Array;
+
+  constructor(n: number) {
+    this.weights = new Float32Array(n);
+    this.offX = new Float32Array(n);
+    this.offY = new Float32Array(n);
+  }
+}
+
 export class KnitCloth {
-  readonly nx = CLOTH_NX;
-  readonly ny = CLOTH_NY;
-  readonly count = CLOTH_NX * CLOTH_NY;
+  readonly nx: number;
+  readonly ny: number;
+  readonly count: number;
   readonly width: number;
   readonly height: number;
 
@@ -194,7 +223,7 @@ export class KnitCloth {
   readonly normY: Float32Array;
   readonly normZ: Float32Array;
 
-  // Pinned mask (1 = pinned, 0 = free) & top-edge interactive pin slots
+  // Pinned mask (1 = pinned, 0 = free) & interactive pin slots
   readonly pinned: Uint8Array;
   readonly pinSlots: number[];
 
@@ -213,22 +242,19 @@ export class KnitCloth {
   private pinPreset: PinPreset = "rod";
   private windPreset: WindPreset = "calm";
   private fabricStyle: FabricStyle = "knit";
+  private gravityX = 0;
+  private gravityY = -1;
+  private gravityZ = 0;
   private gustTimer = 0;
   private accumDt = 0;
   private simTime = 0;
   private atRestPose = false;
   private quietSteps = 0;
 
-  // Active 3D grab state
-  private grabActive = false;
-  private grabX = 0;
-  private grabY = 0;
-  private grabCenterOffX = 0;
-  private grabCenterOffY = 0;
   private grabBounds: GrabBounds | null = null;
-  private readonly grabWeights: Float32Array;
-  private readonly grabOffX: Float32Array;
-  private readonly grabOffY: Float32Array;
+  private readonly grabs: Grab[];
+  private readonly pointers = new Array<ClothPointer | null>(MAX_GRABS).fill(null);
+  private readonly grabDamping: Float32Array;
 
   // Spatial-hash, start-of-substep snapshot, Jacobi accumulators & edge samples (zero GC)
   private readonly stepStartX: Float32Array;
@@ -240,12 +266,12 @@ export class KnitCloth {
   private readonly colCount: Uint16Array;
   private readonly hadContact: Uint8Array;
   private readonly hashHead = new Int32Array(HASH_SIZE);
-  private readonly hashNext = new Int32Array(SAMPLE_COUNT);
-  private readonly sampleX = new Float32Array(SAMPLE_COUNT);
-  private readonly sampleY = new Float32Array(SAMPLE_COUNT);
-  private readonly sampleZ = new Float32Array(SAMPLE_COUNT);
-  private readonly sampleP = new Uint16Array(SAMPLE_COUNT);
-  private readonly sampleQ = new Uint16Array(SAMPLE_COUNT);
+  private readonly hashNext: Int32Array;
+  private readonly sampleX: Float32Array;
+  private readonly sampleY: Float32Array;
+  private readonly sampleZ: Float32Array;
+  private readonly sampleP: Uint16Array;
+  private readonly sampleQ: Uint16Array;
   private readonly visited = new Uint16Array(HASH_SIZE);
 
   // Scratch scalars for closestPointOnTri (zero allocations)
@@ -256,11 +282,19 @@ export class KnitCloth {
   private triWb = 0;
   private triWc = 0;
 
-  constructor(aspect = 144 / 84, preset: PinPreset = "rod", wind: WindPreset = "calm") {
+  constructor(
+    aspect = 144 / 84,
+    preset: PinPreset = "rod",
+    wind: WindPreset = "calm",
+    options: KnitClothOptions = {}
+  ) {
+    this.nx = gridSize(options.nx, CLOTH_NX, 64);
+    this.ny = gridSize(options.ny, CLOTH_NY, 48);
+    this.count = this.nx * this.ny;
     this.width = 2.0;
     this.height = 2.0 / Math.max(0.5, aspect);
-    this.dxRest = this.width / (CLOTH_NX - 1);
-    this.dyRest = this.height / (CLOTH_NY - 1);
+    this.dxRest = this.width / (this.nx - 1);
+    this.dyRest = this.height / (this.ny - 1);
     this.diagRest = Math.hypot(this.dxRest, this.dyRest);
     const spacing = Math.min(this.dxRest, this.dyRest);
     this.selfThickness = Math.min(0.030, spacing * 0.42);
@@ -283,9 +317,8 @@ export class KnitCloth {
     this.normY = new Float32Array(n);
     this.normZ = new Float32Array(n);
     this.pinned = new Uint8Array(n);
-    this.grabWeights = new Float32Array(n);
-    this.grabOffX = new Float32Array(n);
-    this.grabOffY = new Float32Array(n);
+    this.grabs = Array.from({ length: MAX_GRABS }, () => new Grab(n));
+    this.grabDamping = new Float32Array(n);
     this.stepStartX = new Float32Array(n);
     this.stepStartY = new Float32Array(n);
     this.stepStartZ = new Float32Array(n);
@@ -294,20 +327,28 @@ export class KnitCloth {
     this.colDz = new Float32Array(n);
     this.colCount = new Uint16Array(n);
     this.hadContact = new Uint8Array(n);
+    // Each vertex owns itself and up to three outgoing triangle edges.
+    this.hashNext = new Int32Array(n * 4);
+    this.sampleX = new Float32Array(n * 4);
+    this.sampleY = new Float32Array(n * 4);
+    this.sampleZ = new Float32Array(n * 4);
+    this.sampleP = new Uint16Array(n * 4);
+    this.sampleQ = new Uint16Array(n * 4);
     this.vertexData = new Float32Array(n * VERTEX_STRIDE);
 
     // 5 evenly spaced interactive pin rings along the top edge (row j = 0)
-    this.pinSlots = [0, 8, 15, 23, CLOTH_NX - 1];
+    const last = this.nx - 1;
+    this.pinSlots = [0, Math.round(last / 4), Math.floor(last / 2), Math.round(3 * last / 4), last];
 
     // Build triangle indices once
-    const tris = (CLOTH_NX - 1) * (CLOTH_NY - 1) * 6;
+    const tris = (this.nx - 1) * (this.ny - 1) * 6;
     this.indices = new Uint16Array(tris);
     let ptr = 0;
-    for (let j = 0; j < CLOTH_NY - 1; j++) {
-      for (let i = 0; i < CLOTH_NX - 1; i++) {
-        const a = j * CLOTH_NX + i;
+    for (let j = 0; j < this.ny - 1; j++) {
+      for (let i = 0; i < this.nx - 1; i++) {
+        const a = j * this.nx + i;
         const b = a + 1;
-        const c = a + CLOTH_NX;
+        const c = a + this.nx;
         const d = c + 1;
         this.indices[ptr++] = a;
         this.indices[ptr++] = c;
@@ -339,6 +380,16 @@ export class KnitCloth {
     this.windPreset = wind;
   }
 
+  /** Gravity in multiples of the fabric's acceleration. Use (0, -1, 0) to restore. */
+  setGravityDirection(gx: number, gy: number, gz = 0): void {
+    if (!Number.isFinite(gx) || !Number.isFinite(gy) || !Number.isFinite(gz)) return;
+    if (gx === this.gravityX && gy === this.gravityY && gz === this.gravityZ) return;
+    this.gravityX = gx;
+    this.gravityY = gy;
+    this.gravityZ = gz;
+    this.wake();
+  }
+
   getFabricStyle(): FabricStyle {
     return this.fabricStyle;
   }
@@ -365,38 +416,64 @@ export class KnitCloth {
       for (const i of this.pinSlots) this.pinned[i] = 1;
     } else if (preset === "corners") {
       this.pinned[0] = 1;
-      this.pinned[CLOTH_NX - 1] = 1;
+      this.pinned[this.nx - 1] = 1;
     } else if (preset === "frame") {
       this.pinned[0] = 1;
-      this.pinned[CLOTH_NX - 1] = 1;
-      this.pinned[(CLOTH_NY - 1) * CLOTH_NX] = 1;
-      this.pinned[CLOTH_NY * CLOTH_NX - 1] = 1;
+      this.pinned[this.nx - 1] = 1;
+      this.pinned[(this.ny - 1) * this.nx] = 1;
+      this.pinned[this.ny * this.nx - 1] = 1;
     }
-    // Anchor pinned vertices cleanly at rest with zero velocity
-    for (let idx = 0; idx < this.count; idx++) {
-      if (this.pinned[idx]) {
-        this.x[idx] = this.rx[idx];
-        this.y[idx] = this.ry[idx];
-        this.z[idx] = 0;
-        this.vx[idx] = 0;
-        this.vy[idx] = 0;
-        this.vz[idx] = 0;
-      }
+    for (let i = 0; i < this.count; i++) {
+      if (this.pinned[i]) this.anchor(i);
     }
+  }
+
+  private anchor(i: number) {
+    this.x[i] = this.rx[i];
+    this.y[i] = this.ry[i];
+    this.z[i] = this.vx[i] = this.vy[i] = this.vz[i] = 0;
+  }
+
+  /** Change the interactive rings. The rod preset follows the new layout. */
+  setPinSlots(slots: readonly number[]): void {
+    const indices = new Set<number>();
+    for (const slot of slots) {
+      if (Number.isFinite(slot)) indices.add(Math.max(0, Math.min(this.count - 1, Math.round(slot))));
+    }
+    this.pinSlots.length = 0;
+    for (const i of indices) this.pinSlots.push(i);
+    if (this.pinPreset === "rod") {
+      if (indices.size) this.setPinPreset("rod");
+      else this.unpinAll();
+    }
+  }
+
+  /** Release the entire sheet, giving the hem room to roll onto the floor. */
+  unpinAll(): void {
+    if (!this.pinned.includes(1)) return;
+    this.wake();
+    this.pinned.fill(0);
+    this.pitchOnRelease();
+  }
+
+  private pitchOnRelease() {
+    let centerY = 0;
+    for (let i = 0; i < this.count; i++) centerY += this.y[i] / this.count;
+    for (let i = 0; i < this.count; i++) this.vz[i] -= (this.y[i] - centerY) * 0.38;
   }
 
   /** Reset cloth to a pre-settled, calm hanging drape with zero initial bounce. */
   reset(preset: PinPreset = this.pinPreset) {
-    this.grabActive = false;
+    this.endGrab();
     this.gustTimer = 0;
     this.accumDt = 0;
-    for (let j = 0; j < CLOTH_NY; j++) {
-      const v = j / (CLOTH_NY - 1);
+    for (let j = 0; j < this.ny; j++) {
+      const v = j / (this.ny - 1);
       const wy = (0.5 - v) * this.height;
-      for (let i = 0; i < CLOTH_NX; i++) {
-        const u = i / (CLOTH_NX - 1);
+      for (let i = 0; i < this.nx; i++) {
+        const u = i / (this.nx - 1);
         const wx = (u - 0.5) * this.width;
-        const idx = j * CLOTH_NX + i;
+        const idx = j * this.nx + i;
         this.rx[idx] = wx;
         this.ry[idx] = wy;
 
@@ -421,7 +498,7 @@ export class KnitCloth {
     // Pre-settle into static gravity equilibrium so frame 0 hangs calmly without dropping/bouncing
     this.computeNormalsOnly();
     for (let s = 0; s < 36; s++) {
-      this.integrateSubstep(FIXED_DT, true, null);
+      this.integrateSubstep(FIXED_DT, true, 0, false);
     }
     // Zero residual settling velocity so the tapestry begins completely serene
     this.vx.fill(0);
@@ -430,7 +507,7 @@ export class KnitCloth {
     this.computeNormalsAndPack();
   }
 
-  /** Return current interactive top-edge pin markers in world space. */
+  /** Return current interactive pin markers in world space. */
   getPinMarkers(): PinMarker[] {
     return this.pinSlots.map((idx) => ({
       index: idx,
@@ -441,7 +518,7 @@ export class KnitCloth {
     }));
   }
 
-  /** Toggle the closest top-edge pin ring if within `hitRadius` world units. */
+  /** Toggle the closest interactive pin ring if within `hitRadius` world units. */
   togglePinNear(wx: number, wy: number, hitRadius = 0.12): boolean {
     let best = -1;
     let bestDist = hitRadius;
@@ -453,48 +530,64 @@ export class KnitCloth {
       }
     }
     if (best < 0) return false;
+    this.setPinned(best, !this.pinned[best]);
+    return true;
+  }
+
+  /** Anchor a vertex at its rest position or release it. */
+  setPinned(vertexIndex: number, pinned: boolean): void {
+    if (!Number.isInteger(vertexIndex) || vertexIndex < 0 || vertexIndex >= this.count) return;
+    if (Boolean(this.pinned[vertexIndex]) === pinned) return;
     this.wake();
-    if (this.pinned[best]) {
-      this.pinned[best] = 0;
-      if (!this.pinned.includes(1)) {
-        // Give a flat falling sheet a slight forward pitch on release so
-        // the hem rolls onto the floor instead of landing perfectly edge-on.
-        let centerY = 0;
-        for (let i = 0; i < this.count; i++) centerY += this.y[i] / this.count;
-        for (let i = 0; i < this.count; i++) {
-          this.vz[i] -= (this.y[i] - centerY) * 0.38;
-        }
-      }
+    this.pinned[vertexIndex] = pinned ? 1 : 0;
+    if (pinned) {
+      this.anchor(vertexIndex);
+    } else {
+      if (!this.pinned.includes(1)) this.pitchOnRelease();
       // Subtle stockinette knit curl forward (+Z) so a released corner drapes naturally
       // in front of the tapestry rather than slicing edge-on into the sheet
       const scale = this.interactionScale;
       for (let idx = 0; idx < this.count; idx++) {
         if (this.pinned[idx]) continue;
-        const d2 = (this.rx[idx] - this.rx[best]) ** 2 + (this.ry[idx] - this.ry[best]) ** 2;
+        const d2 = (this.rx[idx] - this.rx[vertexIndex]) ** 2 + (this.ry[idx] - this.ry[vertexIndex]) ** 2;
         if (d2 > 0.16 * scale * scale) continue;
         this.z[idx] += 0.018 * scale * Math.exp(-d2 / (0.045 * scale * scale));
       }
-    } else {
-      this.pinned[best] = 1;
-      this.x[best] = this.rx[best];
-      this.y[best] = this.ry[best];
-      this.z[best] = 0;
-      this.vx[best] = 0;
-      this.vy[best] = 0;
-      this.vz[best] = 0;
     }
-    return true;
   }
 
   setGrabBounds(bounds: GrabBounds | null) {
     this.grabBounds = bounds ? { ...bounds } : null;
   }
 
-  beginGrab(wx: number, wy: number) {
+  private findGrab(id: number | undefined) {
+    for (let i = 0; i < MAX_GRABS; i++) {
+      if (this.grabs[i].id === id) return this.grabs[i];
+    }
+  }
+
+  /** Start or retarget one of up to four simultaneous grabs. */
+  beginGrab(wx: number, wy: number, id = 0) {
+    const grab = this.findGrab(id) ?? this.findGrab(undefined);
+    if (!grab) return;
     this.wake();
-    this.grabActive = true;
-    this.grabX = wx;
-    this.grabY = wy;
+    grab.id = id;
+    grab.x = wx;
+    grab.y = wy;
+    // A fallen sheet may have several layers under one fingertip. Choose
+    // the nearest visible vertex, then keep the grip local in material space.
+    let pick = -1;
+    if (!this.pinned.includes(1)) {
+      let best = Infinity;
+      for (let i = 0; i < this.count; i++) {
+        const d2 = (this.x[i] - wx) ** 2 + (this.y[i] - wy) ** 2;
+        const score = d2 - this.z[i] * this.selfThickness * 0.08;
+        if (score < best) {
+          best = score;
+          pick = i;
+        }
+      }
+    }
     const radius = 0.30 * this.interactionScale;
     const r2 = radius * radius;
     let wSum = 0;
@@ -502,17 +595,21 @@ export class KnitCloth {
     let cy = 0;
     for (let idx = 0; idx < this.count; idx++) {
       if (this.pinned[idx]) {
-        this.grabWeights[idx] = 0;
+        grab.weights[idx] = 0;
         continue;
       }
       const dx = this.x[idx] - wx;
       const dy = this.y[idx] - wy;
-      const d2 = dx * dx + dy * dy;
+      let d2 = dx * dx + dy * dy;
+      if (pick >= 0) {
+        const u = this.rx[idx] - this.rx[pick], v = this.ry[idx] - this.ry[pick];
+        d2 = Math.max(d2, u * u + v * v);
+      }
       const w = Math.exp(-d2 / (2 * r2 * 0.36));
       const gw = w > 0.03 ? w : 0;
-      this.grabWeights[idx] = gw;
-      this.grabOffX[idx] = dx;
-      this.grabOffY[idx] = dy;
+      grab.weights[idx] = gw;
+      grab.offX[idx] = dx;
+      grab.offY[idx] = dy;
       if (gw > 0) {
         wSum += gw;
         cx += this.x[idx] * gw;
@@ -520,16 +617,121 @@ export class KnitCloth {
       }
     }
     if (wSum > 1e-6) {
-      this.grabCenterOffX = wx - cx / wSum;
-      this.grabCenterOffY = wy - cy / wSum;
+      grab.centerOffX = wx - cx / wSum;
+      grab.centerOffY = wy - cy / wSum;
     } else {
-      this.grabCenterOffX = 0;
-      this.grabCenterOffY = 0;
+      grab.centerOffX = 0;
+      grab.centerOffY = 0;
     }
   }
 
-  endGrab() {
-    this.grabActive = false;
+  /** Release one pointer, or all grabs when called without an ID. */
+  endGrab(id?: number) {
+    for (let i = 0; i < MAX_GRABS; i++) {
+      const grab = this.grabs[i];
+      if (id === undefined || grab.id === id) grab.id = undefined;
+    }
+  }
+
+  private applyGrab(grab: Grab, pointer: ClothPointer) {
+    const minX = this.grabBounds ? this.grabBounds.minX : -1.36;
+    const maxX = this.grabBounds ? this.grabBounds.maxX : 1.36;
+    const minY = this.grabBounds ? this.grabBounds.minY : -this.height * 0.86;
+    const maxY = this.grabBounds ? this.grabBounds.maxY : this.height * 0.72;
+    let targetX = Math.max(minX, Math.min(maxX, pointer.x));
+    let targetY = Math.max(minY, Math.min(maxY, pointer.y));
+
+    // Soft physical resistance leash relative to the grabbed patch centroid:
+    // tracks 1:1 while slack, then saturates smoothly against pin tension so
+    // over-dragging never jitters, self-clips or snaps violently on release.
+    let wSum = 0;
+    let cx = 0;
+    let cy = 0;
+    for (let idx = 0; idx < this.count; idx++) {
+      const gw = grab.weights[idx];
+      if (gw <= 0 || this.pinned[idx]) continue;
+      wSum += gw;
+      cx += this.x[idx] * gw;
+      cy += this.y[idx] * gw;
+    }
+    if (wSum > 1e-6) {
+      const anchorX = cx / wSum + grab.centerOffX;
+      const anchorY = cy / wSum + grab.centerOffY;
+      const ldx = targetX - anchorX;
+      const ldy = targetY - anchorY;
+      const lDist = Math.hypot(ldx, ldy);
+      const maxLeash = 0.24 * this.interactionScale;
+      if (lDist > 1e-5) {
+        const leashed = maxLeash * Math.tanh(lDist / maxLeash);
+        targetX = anchorX + (ldx / lDist) * leashed;
+        targetY = anchorY + (ldy / lDist) * leashed;
+      }
+    }
+    targetX = Math.max(minX, Math.min(maxX, targetX));
+    targetY = Math.max(minY, Math.min(maxY, targetY));
+
+    const gdx = targetX - grab.x;
+    const gdy = targetY - grab.y;
+    const gDist = Math.hypot(gdx, gdy);
+    if (gDist > MAX_GRAB_STEP) {
+      const s = MAX_GRAB_STEP / gDist;
+      grab.x += gdx * s;
+      grab.y += gdy * s;
+    } else {
+      grab.x = targetX;
+      grab.y = targetY;
+    }
+
+    for (let idx = 0; idx < this.count; idx++) {
+      const w = grab.weights[idx];
+      if (w <= 0 || this.pinned[idx]) continue;
+      this.grabDamping[idx] = Math.max(this.grabDamping[idx], w);
+      let tx = grab.x + grab.offX[idx] * 0.96;
+      let ty = grab.y + grab.offY[idx] * 0.96;
+      if (this.grabBounds) {
+        tx = Math.max(minX, Math.min(maxX, tx));
+        ty = Math.max(minY, Math.min(maxY, ty));
+      }
+      // Gentle forward lift proportional to weight so grabbing never pops suddenly toward camera
+      const tz = 0.11 * w * Math.min(1.2, Math.sqrt(this.interactionScale));
+      const follow = w * 0.095;
+      let dx = (tx - this.x[idx]) * follow;
+      let dy = (ty - this.y[idx]) * follow;
+      let dz = (tz - this.z[idx]) * (w * 0.075);
+
+      const stepLen = Math.hypot(dx, dy, dz);
+      const maxStep = Math.min(MAX_GRAB_STEP, this.selfThickness * 0.72) * Math.sqrt(w);
+      if (stepLen > maxStep) {
+        const s = maxStep / stepLen;
+        dx *= s;
+        dy *= s;
+        dz *= s;
+      }
+
+      this.x[idx] += dx;
+      this.y[idx] += dy;
+      this.z[idx] += dz;
+    }
+  }
+
+  private brush(pointer: ClothPointer) {
+    const speed = Math.hypot(pointer.vx, pointer.vy);
+    const brushR = 0.26 * this.interactionScale;
+    const r2 = brushR * brushR;
+    const clampedVx = Math.max(-0.05, Math.min(0.05, pointer.vx));
+    const clampedVy = Math.max(-0.05, Math.min(0.05, pointer.vy));
+    const pushZ = Math.min(0.0035, speed * 0.05) * this.interactionScale;
+    for (let idx = 0; idx < this.count; idx++) {
+      if (this.pinned[idx]) continue;
+      const dx = this.x[idx] - pointer.x;
+      const dy = this.y[idx] - pointer.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > r2 * 4) continue;
+      const w = Math.exp(-d2 / (2 * r2));
+      this.x[idx] += clampedVx * w * 0.035;
+      this.y[idx] += clampedVy * w * 0.03;
+      this.z[idx] -= pushZ * w;
+    }
   }
 
   /** Apply a gentle, smooth local Z breath (e.g. during morph transitions). */
@@ -550,10 +752,44 @@ export class KnitCloth {
     }
   }
 
-  step(timeSec: number, dtSec: number, pointer: ClothPointer | null) {
+  private setPointers(pointer: ClothPointer | readonly ClothPointer[] | null) {
+    let count = 0;
+    if (pointer) {
+      const single = "down" in pointer;
+      const size = single ? 1 : pointer.length;
+      for (let i = 0; i < size && count < MAX_GRABS; i++) {
+        const p = single ? pointer : pointer[i];
+        if (!p.down && Math.hypot(p.vx, p.vy) <= 0.001) continue;
+        // Stable ordering keeps overlapping grips consistent if touch events reorder.
+        const id = p.id ?? 0;
+        let slot = 0;
+        while (slot < count && (this.pointers[slot]!.id ?? 0) < id) slot++;
+        if (slot === count || (this.pointers[slot]!.id ?? 0) !== id) {
+          for (let j = count; j > slot; j--) this.pointers[j] = this.pointers[j - 1];
+          count++;
+        }
+        this.pointers[slot] = p;
+      }
+    }
+    // Reclaim missing IDs before admitting new ones, even when all slots were full.
+    for (let i = 0; i < MAX_GRABS; i++) {
+      const grab = this.grabs[i];
+      if (grab.id === undefined) continue;
+      let k = 0;
+      for (; k < count; k++) {
+        const p = this.pointers[k]!;
+        if (p.down && (p.id ?? 0) === grab.id) break;
+      }
+      if (k === count) grab.id = undefined;
+    }
+    return count;
+  }
+
+  /** Supply the complete set of current pointers. Missing IDs are released. */
+  step(timeSec: number, dtSec: number, pointer: ClothPointer | readonly ClothPointer[] | null) {
     this.atRestPose = false;
-    if (pointer && !pointer.down && Math.hypot(pointer.vx, pointer.vy) <= 0.001) pointer = null;
-    if (pointer || this.windPreset !== "calm" || this.gustTimer > 0) this.quietSteps = 0;
+    const count = this.setPointers(pointer);
+    if (count || this.windPreset !== "calm" || this.gustTimer > 0) this.quietSteps = 0;
     const safeDt = Math.max(0, Math.min(dtSec, 0.035));
     this.accumDt += safeDt;
 
@@ -564,21 +800,24 @@ export class KnitCloth {
     if (this.quietSteps >= SLEEP_STEPS) return;
     this.simTime = timeSec;
     for (let s = 0; s < substeps; s++) {
-      const subPointer = s === 0 ? pointer : pointer?.down ? pointer : null;
-      this.integrateSubstep(FIXED_DT, false, subPointer);
+      this.integrateSubstep(FIXED_DT, false, count, s === 0);
       if (this.quietSteps >= SLEEP_STEPS) break;
       if (s < substeps - 1) this.computeNormalsOnly();
     }
 
+    for (let i = 0; i < count; i++) this.pointers[i] = null;
     this.computeNormalsAndPack();
   }
 
-  private integrateSubstep(dt: number, settling: boolean, pointer: ClothPointer | null) {
+  private integrateSubstep(dt: number, settling: boolean, pointerCount: number, first: boolean) {
     const invDt = 1 / dt;
     const mat = FABRIC_PHYSICS[this.fabricStyle];
     const linearDamp = settling ? 0.90 : mat.linearDamp;
     const normalDrag = settling ? 0.14 : mat.normalDrag;
-    const gravity = mat.gravity;
+    const gravity = Math.abs(mat.gravity);
+    const gravityX = this.gravityX * gravity;
+    const gravityY = this.gravityY * gravity;
+    const gravityZ = this.gravityZ * gravity;
 
     // Slow, stately ambient wind waves scaled by fabric areal weight & permeability
     let windBase = 0;
@@ -621,9 +860,9 @@ export class KnitCloth {
       vy -= ny * vn * normalDrag;
       vz -= nz * vn * normalDrag;
 
-      let fx = 0;
-      let fy = gravity;
-      let fz = 0;
+      let fx = gravityX;
+      let fy = gravityY;
+      let fz = gravityZ;
 
       if (windBase || gustAmt) {
         const wx = this.x[idx];
@@ -642,9 +881,9 @@ export class KnitCloth {
         const windY = windBase * 0.04 * Math.cos(wx * 1.5 + t * 1.0);
         const windZ = windBase * (0.68 + 0.38 * wave) + gustLocal * 0.95;
 
-        fx = windX * facing;
-        fy = gravity + windY * facing;
-        fz = windZ * facing;
+        fx += windX * facing;
+        fy += windY * facing;
+        fz += windZ * facing;
       }
 
       vx += fx * dt;
@@ -665,110 +904,22 @@ export class KnitCloth {
     }
 
     // 2. Smooth, slew-rate-limited 3D pointer grab/lift/swing or gentle hover brush
-    if (!settling && pointer) {
-      if (pointer.down) {
-        if (!this.grabActive) this.beginGrab(pointer.x, pointer.y);
-        const minX = this.grabBounds ? this.grabBounds.minX : -1.36;
-        const maxX = this.grabBounds ? this.grabBounds.maxX : 1.36;
-        const minY = this.grabBounds ? this.grabBounds.minY : -this.height * 0.86;
-        const maxY = this.grabBounds ? this.grabBounds.maxY : this.height * 0.72;
-        let targetX = Math.max(minX, Math.min(maxX, pointer.x));
-        let targetY = Math.max(minY, Math.min(maxY, pointer.y));
-
-        // Soft physical resistance leash relative to the grabbed patch centroid:
-        // tracks 1:1 while slack, then saturates smoothly against pin tension so
-        // over-dragging never jitters, self-clips or snaps violently on release.
-        let wSum = 0;
-        let cx = 0;
-        let cy = 0;
-        for (let idx = 0; idx < this.count; idx++) {
-          const gw = this.grabWeights[idx];
-          if (gw <= 0 || this.pinned[idx]) continue;
-          wSum += gw;
-          cx += this.x[idx] * gw;
-          cy += this.y[idx] * gw;
+    let grabCount = 0;
+    for (let i = 0; i < pointerCount; i++) {
+      const p = this.pointers[i]!;
+      if (p.down) {
+        const id = p.id ?? 0;
+        let grab = this.findGrab(id);
+        if (!grab) {
+          this.beginGrab(p.x, p.y, id);
+          grab = this.findGrab(id);
         }
-        if (wSum > 1e-6) {
-          const anchorX = cx / wSum + this.grabCenterOffX;
-          const anchorY = cy / wSum + this.grabCenterOffY;
-          const ldx = targetX - anchorX;
-          const ldy = targetY - anchorY;
-          const lDist = Math.hypot(ldx, ldy);
-          const maxLeash = 0.24 * this.interactionScale;
-          if (lDist > 1e-5) {
-            const leashed = maxLeash * Math.tanh(lDist / maxLeash);
-            targetX = anchorX + (ldx / lDist) * leashed;
-            targetY = anchorY + (ldy / lDist) * leashed;
-          }
-        }
-        targetX = Math.max(minX, Math.min(maxX, targetX));
-        targetY = Math.max(minY, Math.min(maxY, targetY));
-
-        const gdx = targetX - this.grabX;
-        const gdy = targetY - this.grabY;
-        const gDist = Math.hypot(gdx, gdy);
-        if (gDist > MAX_GRAB_STEP) {
-          const s = MAX_GRAB_STEP / gDist;
-          this.grabX += gdx * s;
-          this.grabY += gdy * s;
-        } else {
-          this.grabX = targetX;
-          this.grabY = targetY;
-        }
-
-        for (let idx = 0; idx < this.count; idx++) {
-          const w = this.grabWeights[idx];
-          if (w <= 0 || this.pinned[idx]) continue;
-          let tx = this.grabX + this.grabOffX[idx] * 0.96;
-          let ty = this.grabY + this.grabOffY[idx] * 0.96;
-          if (this.grabBounds) {
-            tx = Math.max(minX, Math.min(maxX, tx));
-            ty = Math.max(minY, Math.min(maxY, ty));
-          }
-          // Gentle forward lift proportional to weight so grabbing never pops suddenly toward camera
-          const tz = 0.11 * w * Math.min(1.2, Math.sqrt(this.interactionScale));
-          const follow = w * 0.095;
-          let dx = (tx - this.x[idx]) * follow;
-          let dy = (ty - this.y[idx]) * follow;
-          let dz = (tz - this.z[idx]) * (w * 0.075);
-
-          const stepLen = Math.hypot(dx, dy, dz);
-          const maxStep = Math.min(MAX_GRAB_STEP, this.selfThickness * 0.72) * Math.sqrt(w);
-          if (stepLen > maxStep) {
-            const s = maxStep / stepLen;
-            dx *= s;
-            dy *= s;
-            dz *= s;
-          }
-
-          this.x[idx] += dx;
-          this.y[idx] += dy;
-          this.z[idx] += dz;
-        }
-      } else {
-        if (this.grabActive) this.endGrab();
-        const speed = Math.hypot(pointer.vx, pointer.vy);
-        if (speed > 0.001) {
-          const brushR = 0.26 * this.interactionScale;
-          const r2 = brushR * brushR;
-          const clampedVx = Math.max(-0.05, Math.min(0.05, pointer.vx));
-          const clampedVy = Math.max(-0.05, Math.min(0.05, pointer.vy));
-          const pushZ = Math.min(0.0035, speed * 0.05) * this.interactionScale;
-          for (let idx = 0; idx < this.count; idx++) {
-            if (this.pinned[idx]) continue;
-            const dx = this.x[idx] - pointer.x;
-            const dy = this.y[idx] - pointer.y;
-            const d2 = dx * dx + dy * dy;
-            if (d2 > r2 * 4) continue;
-            const w = Math.exp(-d2 / (2 * r2));
-            this.x[idx] += clampedVx * w * 0.035;
-            this.y[idx] += clampedVy * w * 0.03;
-            this.z[idx] -= pushZ * w;
-          }
-        }
+        if (!grab) continue;
+        if (grabCount++ === 0) this.grabDamping.fill(0);
+        this.applyGrab(grab, p);
+      } else if (first) {
+        this.brush(p);
       }
-    } else if (this.grabActive) {
-      this.endGrab();
     }
 
     // 3. Nonlinear J-curve anisotropic cloth constraints + curvature bending + LRA tethers
@@ -792,11 +943,11 @@ export class KnitCloth {
       const rev = (iter & 1) === 1;
 
       // Horizontal structural (knit courses / woven weft) — nonlinear J-curve + buckling
-      for (let jj = 0; jj < CLOTH_NY; jj++) {
-        const j = rev ? CLOTH_NY - 1 - jj : jj;
-        const row = j * CLOTH_NX;
-        for (let ii = 0; ii < CLOTH_NX - 1; ii++) {
-          const i = rev ? CLOTH_NX - 2 - ii : ii;
+      for (let jj = 0; jj < this.ny; jj++) {
+        const j = rev ? this.ny - 1 - jj : jj;
+        const row = j * this.nx;
+        for (let ii = 0; ii < this.nx - 1; ii++) {
+          const i = rev ? this.nx - 2 - ii : ii;
           this.solveConstraint(
             row + i,
             row + i + 1,
@@ -809,12 +960,12 @@ export class KnitCloth {
       }
 
       // Vertical structural (knit wales / linen warp) — stiffer longitudinal stability
-      for (let jj = 0; jj < CLOTH_NY - 1; jj++) {
-        const j = rev ? CLOTH_NY - 2 - jj : jj;
-        const row = j * CLOTH_NX;
-        const nextRow = (j + 1) * CLOTH_NX;
-        for (let ii = 0; ii < CLOTH_NX; ii++) {
-          const i = rev ? CLOTH_NX - 1 - ii : ii;
+      for (let jj = 0; jj < this.ny - 1; jj++) {
+        const j = rev ? this.ny - 2 - jj : jj;
+        const row = j * this.nx;
+        const nextRow = (j + 1) * this.nx;
+        for (let ii = 0; ii < this.nx; ii++) {
+          const i = rev ? this.nx - 1 - ii : ii;
           this.solveConstraint(
             row + i,
             nextRow + i,
@@ -828,12 +979,12 @@ export class KnitCloth {
 
       // Diagonal bias shear and three-point bending during the first four passes.
       if (iter < 4) {
-        for (let jj = 0; jj < CLOTH_NY - 1; jj++) {
-          const j = rev ? CLOTH_NY - 2 - jj : jj;
-          const row = j * CLOTH_NX;
-          const nextRow = (j + 1) * CLOTH_NX;
-          for (let ii = 0; ii < CLOTH_NX - 1; ii++) {
-            const i = rev ? CLOTH_NX - 2 - ii : ii;
+        for (let jj = 0; jj < this.ny - 1; jj++) {
+          const j = rev ? this.ny - 2 - jj : jj;
+          const row = j * this.nx;
+          const nextRow = (j + 1) * this.nx;
+          for (let ii = 0; ii < this.nx - 1; ii++) {
+            const i = rev ? this.nx - 2 - ii : ii;
             this.solveConstraint(
               row + i,
               nextRow + i + 1,
@@ -883,10 +1034,9 @@ export class KnitCloth {
       }
     }
 
-    // Final self-collision pass (including edge midpoints) AFTER all constraints & bending
-    if (!settling) {
-      this.resolveSelfCollisions(this.selfThickness * 0.82, true);
-    }
+    // Include edge midpoints in the final contact pass.
+    if (!settling) this.resolveSelfCollisions(this.selfThickness * 0.82, true);
+    if (grabCount > 1) this.limitGrabStretch(mat);
 
     // 4. Back-wall boundary; only enable floor catch when ALL pins are released
     for (let idx = 0; idx < this.count; idx++) {
@@ -930,8 +1080,8 @@ export class KnitCloth {
       }
 
       // Smooth grab damping so dragging & releasing feels plush, weighty & non-jumpy
-      if (this.grabActive) {
-        const gw = this.grabWeights[idx];
+      if (grabCount) {
+        const gw = this.grabDamping[idx];
         const gd = gw > 0 ? 1 - gw * 0.55 : 0.965;
         nvx *= gd;
         nvy *= gd;
@@ -959,7 +1109,7 @@ export class KnitCloth {
 
     // Require the entire sheet to remain quiet for a quarter second. This
     // avoids freezing at a swing reversal or during sustained light forcing.
-    if (!settling && !pointer && !windBase && !gustAmt && peakSpeedSq < 0.008 ** 2) {
+    if (!settling && !pointerCount && !windBase && !gustAmt && peakSpeedSq < 0.008 ** 2) {
       if (++this.quietSteps === SLEEP_STEPS) {
         this.vx.fill(0);
         this.vy.fill(0);
@@ -970,6 +1120,46 @@ export class KnitCloth {
     }
   }
 
+  // Opposing grips can leave residual strain after the tether and contact
+  // passes. Propagate that tension down from the rod and out along each
+  // course. Revisit both axes because tightening one can extend the other.
+  private limitGrabStretch(mat: FabricPhysics) {
+    const limitX = this.dxRest * mat.courseLock;
+    const limitY = this.dyRest * mat.waleLock;
+    for (let pass = 0; pass < 12; pass++) {
+      let corrected = false;
+      for (let row = 0; row < this.count; row += this.nx) {
+        if (row > 0) {
+          for (let i = row; i < row + this.nx; i++) {
+            if (this.limitStretch(i - this.nx, i, limitY)) corrected = true;
+          }
+        }
+        const center = row + (this.nx >> 1);
+        for (let i = center; i > row; i--) {
+          if (this.limitStretch(i, i - 1, limitX)) corrected = true;
+        }
+        for (let i = center + 1; i < row + this.nx; i++) {
+          if (this.limitStretch(i - 1, i, limitX)) corrected = true;
+        }
+      }
+      if (!corrected) break;
+    }
+  }
+
+  private limitStretch(a: number, b: number, maxLength: number) {
+    const dx = this.x[b] - this.x[a];
+    const dy = this.y[b] - this.y[a];
+    const dz = this.z[b] - this.z[a];
+    const lenSq = dx * dx + dy * dy + dz * dz;
+    // Allow for Float32 rounding so a settled edge can end the iteration.
+    if (lenSq <= maxLength * maxLength * (1 + 1e-6) || this.pinned[b]) return false;
+    const k = 1 - maxLength / Math.sqrt(lenSq);
+    this.x[b] -= dx * k;
+    this.y[b] -= dy * k;
+    this.z[b] -= dz * k;
+    return true;
+  }
+
   private hashCell(cx: number, cy: number, cz: number): number {
     return ((cx * 73856093) ^ (cy * 19349663) ^ (cz * 83492791)) & (HASH_SIZE - 1);
   }
@@ -978,10 +1168,10 @@ export class KnitCloth {
   // is a corner. Check both material distance and connectivity, even on a
   // highly anisotropic grid. Do this for both endpoints of a sampled edge.
   private localToQuad(p: number, a: number): boolean {
-    const i = p % CLOTH_NX - a % CLOTH_NX;
-    const j = Math.floor(p / CLOTH_NX) - Math.floor(a / CLOTH_NX);
+    const i = p % this.nx - a % this.nx;
+    const j = Math.floor(p / this.nx) - Math.floor(a / this.nx);
     if (i >= -1 && i <= 2 && j >= -1 && j <= 2) return true;
-    const q = a + (i > 0 ? 1 : 0) + (j > 0 ? CLOTH_NX : 0);
+    const q = a + (i > 0 ? 1 : 0) + (j > 0 ? this.nx : 0);
     const dx = this.rx[p] - this.rx[q];
     const dy = this.ry[p] - this.ry[q];
     return dx * dx + dy * dy < (2.4 * this.selfThickness) ** 2;
@@ -1009,10 +1199,10 @@ export class KnitCloth {
     // averaged normals this checks the current positions, including borders.
     let flat = true;
     for (let p = 0; p < this.count; p++) {
-      if ((p % CLOTH_NX < QUADS_X && (x[p + 1] - x[p] < 0.75 * this.dxRest ||
+      if ((p % this.nx < this.nx - 1 && (x[p + 1] - x[p] < 0.75 * this.dxRest ||
           Math.abs(y[p + 1] - y[p]) > 0.35 * this.dxRest)) ||
-          (p + CLOTH_NX < this.count && (y[p] - y[p + CLOTH_NX] < 0.75 * this.dyRest ||
-          Math.abs(x[p + CLOTH_NX] - x[p]) > 0.35 * this.dyRest))) {
+          (p + this.nx < this.count && (y[p] - y[p + this.nx] < 0.75 * this.dyRest ||
+          Math.abs(x[p + this.nx] - x[p]) > 0.35 * this.dyRest))) {
         flat = false;
         break;
       }
@@ -1031,18 +1221,18 @@ export class KnitCloth {
     for (let p = 0; p < this.count; p++) {
       this.hashSample(id++, p, p);
       if (!checkEdges) continue;
-      if (p % CLOTH_NX < QUADS_X) this.hashSample(id++, p, p + 1);
-      if (p + CLOTH_NX < this.count) {
-        this.hashSample(id++, p, p + CLOTH_NX);
-        if (p % CLOTH_NX < QUADS_X) this.hashSample(id++, p + 1, p + CLOTH_NX);
+      if (p % this.nx < this.nx - 1) this.hashSample(id++, p, p + 1);
+      if (p + this.nx < this.count) {
+        this.hashSample(id++, p, p + this.nx);
+        if (p % this.nx < this.nx - 1) this.hashSample(id++, p + 1, p + this.nx);
       }
     }
 
     const pad = this.selfThickness * 1.5;
     const inv = this.invHashCell;
-    for (let j = 0; j < QUADS_Y; j++) {
-      for (let i = 0; i < QUADS_X; i++) {
-        const a = j * CLOTH_NX + i, b = a + 1, c = a + CLOTH_NX, d = c + 1;
+    for (let j = 0; j < this.ny - 1; j++) {
+      for (let i = 0; i < this.nx - 1; i++) {
+        const a = j * this.nx + i, b = a + 1, c = a + this.nx, d = c + 1;
         const loX = Math.min(x[a], x[b], x[c], x[d]) - pad;
         const hiX = Math.max(x[a], x[b], x[c], x[d]) + pad;
         const loY = Math.min(y[a], y[b], y[c], y[d]) - pad;
@@ -1281,9 +1471,9 @@ export class KnitCloth {
   // the difference between the two diagonal midpoints (mixed curvature).
   private applyTwistResistance(k: number) {
     const x = this.x, y = this.y, z = this.z;
-    for (let j = 0; j < QUADS_Y; j++) {
-      for (let i = 0; i < QUADS_X; i++) {
-        const a = j * CLOTH_NX + i, b = a + 1, c = a + CLOTH_NX, d = c + 1;
+    for (let j = 0; j < this.ny - 1; j++) {
+      for (let i = 0; i < this.nx - 1; i++) {
+        const a = j * this.nx + i, b = a + 1, c = a + this.nx, d = c + 1;
         this.limitShear(a, b, c);
         this.limitShear(d, c, b);
         const dx = (x[a] + x[d] - x[b] - x[c]) * k;
@@ -1309,9 +1499,9 @@ export class KnitCloth {
 
     // Horizontal course curvature
     const kx = Math.min(0.27, bendX * 0.38 * Math.max(1, this.dyRest / this.dxRest));
-    for (let j = 0; j < CLOTH_NY; j++) {
-      const row = j * CLOTH_NX;
-      for (let i = 1; i < CLOTH_NX - 1; i++) {
+    for (let j = 0; j < this.ny; j++) {
+      const row = j * this.nx;
+      for (let i = 1; i < this.nx - 1; i++) {
         const b = row + i;
         const a = b - 1;
         const c = b + 1;
@@ -1342,11 +1532,11 @@ export class KnitCloth {
 
     // Vertical wale curvature
     const ky = Math.min(0.27, bendY * 0.38 * Math.max(1, this.dxRest / this.dyRest));
-    for (let j = 1; j < CLOTH_NY - 1; j++) {
-      const row = j * CLOTH_NX;
-      const prevRow = row - CLOTH_NX;
-      const nextRow = row + CLOTH_NX;
-      for (let i = 0; i < CLOTH_NX; i++) {
+    for (let j = 1; j < this.ny - 1; j++) {
+      const row = j * this.nx;
+      const prevRow = row - this.nx;
+      const nextRow = row + this.nx;
+      for (let i = 0; i < this.nx; i++) {
         const b = row + i;
         const a = prevRow + i;
         const c = nextRow + i;
@@ -1465,11 +1655,11 @@ export class KnitCloth {
     this.normY.fill(0);
     this.normZ.fill(0);
 
-    for (let j = 0; j < CLOTH_NY - 1; j++) {
-      for (let i = 0; i < CLOTH_NX - 1; i++) {
-        const a = j * CLOTH_NX + i;
+    for (let j = 0; j < this.ny - 1; j++) {
+      for (let i = 0; i < this.nx - 1; i++) {
+        const a = j * this.nx + i;
         const b = a + 1;
-        const c = a + CLOTH_NX;
+        const c = a + this.nx;
         const d = c + 1;
 
         this.accumFaceNormal(a, c, b);
@@ -1493,16 +1683,16 @@ export class KnitCloth {
 
     // Pack interleaved GPU vertex buffer: pos(3), normal(3), uv(2), stretch(1)
     const out = this.vertexData;
-    for (let j = 0; j < CLOTH_NY; j++) {
-      const v = j / (CLOTH_NY - 1);
-      for (let i = 0; i < CLOTH_NX; i++) {
-        const u = i / (CLOTH_NX - 1);
-        const idx = j * CLOTH_NX + i;
+    for (let j = 0; j < this.ny; j++) {
+      const v = j / (this.ny - 1);
+      for (let i = 0; i < this.nx; i++) {
+        const u = i / (this.nx - 1);
+        const idx = j * this.nx + i;
 
         // Horizontal knit-course stretch ratio so pulled stitches subtly open between wales
         const left = i > 0 ? idx - 1 : idx;
-        const right = i < CLOTH_NX - 1 ? idx + 1 : idx;
-        const restSpan = ((i > 0 ? 1 : 0) + (i < CLOTH_NX - 1 ? 1 : 0)) * this.dxRest;
+        const right = i < this.nx - 1 ? idx + 1 : idx;
+        const restSpan = ((i > 0 ? 1 : 0) + (i < this.nx - 1 ? 1 : 0)) * this.dxRest;
         const curSpan = Math.hypot(
           this.x[right] - this.x[left],
           this.y[right] - this.y[left],

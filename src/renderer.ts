@@ -2,7 +2,7 @@
 // + 12x macro 3-ply spun wool shader, double-sided purl back-face, and projected
 // 3D wall cast shadow (with Canvas 2D fallback).
 
-import { CLOTH_NX, CLOTH_NY, type FabricStyle, KnitCloth, VERTEX_STRIDE } from "./cloth";
+import { type FabricStyle, KnitCloth, VERTEX_STRIDE } from "./cloth";
 
 export const CAM_Z = 4.2;
 export const VIEW_HALF_W = 1.13;
@@ -732,11 +732,14 @@ void main() {
   float macroLight = dot(clothNormal, L);
   float foldShade = clamp(0.76 + macroLight * 0.36 + vWorldPos.z * 0.24, 0.54, 1.14);
 
-  // Velvet grazing lambswool sheen (knit/weave) or silkier embroidery specular highlight (cross-stitch)
+  // Velvet/Charlie grazing lambswool sheen (knit/weave) or silkier embroidery specular highlight (cross-stitch)
   vec3 V = normalize(vec3(0.0, 0.0, 4.2) - vWorldPos);
   vec3 H = normalize(L + V);
+  float ndv = clamp(dot(N, V), 0.0, 1.0);
+  float clothNdv = clamp(dot(clothNormal, V), 0.0, 1.0);
   float silkSpec = (isCross && bestH > 0.0) ? pow(max(1e-4, dot(N, H)), 14.0) * 0.22 * foldShade : 0.0;
-  float rim = pow(max(1e-4, 1.0 - clamp(dot(N, V), 0.0, 1.0)), 2.3) * (isCross ? 0.08 : 0.14);
+  float rim = pow(max(1e-4, 1.0 - ndv), 2.3) * (isCross ? 0.08 : 0.14);
+  float woolSheen = pow(max(1e-4, 1.0 - clothNdv), 3.2) * (isCross ? 0.04 : (isFilet ? 0.07 : 0.13)) * foldShade;
 
   float yarnAO;
   if (bestH > 0.0) {
@@ -745,7 +748,7 @@ void main() {
     // Oatmeal Aida cloth peeking through the X gaps with dark corner needle holes
     yarnAO = mix(0.24, 0.74, aidaHoleDark);
   } else {
-    yarnAO = mix(0.28, 0.14, clamp(vStretch, 0.0, 1.0));
+    yarnAO = mix(0.28, 0.12, clamp(vStretch, 0.0, 1.0));
   }
 
   float borderRim = (isTopBotBorder || isSideBorder) ? 1.03 : 1.0;
@@ -753,7 +756,8 @@ void main() {
   vec3 lightTint = mix(vec3(0.88, 0.85, 0.80), vec3(1.02, 1.00, 0.95), wrapKey);
   float totalLight = (0.34 + wrapKey * 0.66 + fill * 0.88) * foldShade * yarnAO * borderRim;
 
-  vec3 col = yarnAlbedo * lightTint * totalLight + yarnAlbedo * rim + vec3(silkSpec);
+  vec3 sheenCol = mix(yarnAlbedo, vec3(0.98, 0.95, 0.89), 0.35);
+  vec3 col = yarnAlbedo * lightTint * totalLight + yarnAlbedo * rim + sheenCol * woolSheen + vec3(silkSpec);
 
   // Macro wispy flyaway wool hairs (full on knit, moderate on woven wool, minimal on cotton/linen)
   float flyScale = (isCross || isFilet) ? 0.16 : (isWeave ? 0.62 : 1.0);
@@ -828,6 +832,8 @@ export interface KnitRenderParams {
   panY?: number;
   fabric?: FabricStyle;
   viewHalfW?: number;
+  /** Render the projected 3D cast shadow on the wall plane behind the cloth (default `true`). */
+  shadow?: boolean;
 }
 
 export interface KnitRenderer {
@@ -837,6 +843,56 @@ export interface KnitRenderer {
   uploadPattern(rgba: Uint8Array): void;
   render(params: KnitRenderParams): void;
   destroy(): void;
+}
+
+/**
+ * Shared single-WebGL-context pool that blits rendered cloth frames onto any number of
+ * 2D target canvases — avoids hitting browser WebGL context limits on gallery pages.
+ */
+export interface KnitPool {
+  readonly isWebGL: boolean;
+  renderToCanvas(
+    targetCanvas: HTMLCanvasElement,
+    cols: number,
+    rows: number,
+    pattern: Uint8Array,
+    params: KnitRenderParams
+  ): void;
+  destroy(): void;
+}
+
+export function createKnitPool(): KnitPool {
+  if (typeof document === "undefined") {
+    throw new Error("knit-cloth: createKnitPool requires a browser DOM");
+  }
+  const offscreen = document.createElement("canvas");
+  const renderer = createKnitRenderer(offscreen, 144, 84);
+  const ctxMap = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
+
+  return {
+    isWebGL: renderer.isWebGL,
+    renderToCanvas(targetCanvas, cols, rows, pattern, params) {
+      const w = targetCanvas.width;
+      const h = targetCanvas.height;
+      if (w <= 0 || h <= 0) return;
+      let ctx = ctxMap.get(targetCanvas);
+      if (!ctx) {
+        const next = targetCanvas.getContext("2d");
+        if (!next) return;
+        ctx = next;
+        ctxMap.set(targetCanvas, ctx);
+      }
+      renderer.setGridSize(cols, rows);
+      renderer.resize(w, h);
+      renderer.uploadPattern(pattern);
+      renderer.render(params);
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(offscreen, 0, 0, w, h);
+    },
+    destroy() {
+      renderer.destroy();
+    },
+  };
 }
 
 export function createKnitRenderer(
@@ -861,101 +917,141 @@ export function createKnitRenderer(
   return createCanvas2DFallback(canvas, initialCols, initialRows);
 }
 
-function tryCreateWebGLRenderer(
+interface GlResources {
+  shadowProg: WebGLProgram;
+  clothProg: WebGLProgram;
+  vbo: WebGLBuffer;
+  ibo: WebGLBuffer;
+  patternTex: WebGLTexture;
+  sLoc: {
+    aPos: number;
+    aUv: number;
+    uAspect: WebGLUniformLocation | null;
+    uYBias: WebGLUniformLocation | null;
+    uZoom: WebGLUniformLocation | null;
+    uPan: WebGLUniformLocation | null;
+    uLightShift: WebGLUniformLocation | null;
+    uDarkMode: WebGLUniformLocation | null;
+    uFabric: WebGLUniformLocation | null;
+    uPattern: WebGLUniformLocation | null;
+    uViewHalfW: WebGLUniformLocation | null;
+  };
+  cLoc: {
+    aPos: number;
+    aNormal: number;
+    aUv: number;
+    aStretch: number;
+    uPattern: WebGLUniformLocation | null;
+    uGridSize: WebGLUniformLocation | null;
+    uResolution: WebGLUniformLocation | null;
+    uAspect: WebGLUniformLocation | null;
+    uYBias: WebGLUniformLocation | null;
+    uLightShift: WebGLUniformLocation | null;
+    uZoom: WebGLUniformLocation | null;
+    uPan: WebGLUniformLocation | null;
+    uFabric: WebGLUniformLocation | null;
+    uDarkMode: WebGLUniformLocation | null;
+    uViewHalfW: WebGLUniformLocation | null;
+  };
+}
+
+function buildGlResources(
   gl: WebGLRenderingContext,
-  canvas: HTMLCanvasElement,
-  initialCols: number,
-  initialRows: number
-): KnitRenderer | null {
+  cols: number,
+  rows: number,
+  patternData: Uint8Array
+): GlResources | null {
   const shadowProg = linkProgram(gl, SHADOW_VERT, SHADOW_FRAG);
   const clothProg = linkProgram(gl, CLOTH_VERT, CLOTH_FRAG);
   if (!shadowProg || !clothProg) return null;
 
   const vbo = gl.createBuffer();
   const ibo = gl.createBuffer();
-  if (!vbo || !ibo) return null;
-
-  // Upload static cloth triangle indices once
-  const indexCount = (CLOTH_NX - 1) * (CLOTH_NY - 1) * 6;
-  const initIndices = new Uint16Array(indexCount);
-  let ptr = 0;
-  for (let j = 0; j < CLOTH_NY - 1; j++) {
-    for (let i = 0; i < CLOTH_NX - 1; i++) {
-      const a = j * CLOTH_NX + i;
-      const b = a + 1;
-      const c = a + CLOTH_NX;
-      const d = c + 1;
-      initIndices[ptr++] = a;
-      initIndices[ptr++] = c;
-      initIndices[ptr++] = b;
-      initIndices[ptr++] = b;
-      initIndices[ptr++] = c;
-      initIndices[ptr++] = d;
-    }
-  }
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, initIndices, gl.STATIC_DRAW);
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-  gl.bufferData(gl.ARRAY_BUFFER, CLOTH_NX * CLOTH_NY * VERTEX_STRIDE * 4, gl.DYNAMIC_DRAW);
-
-  let cols = initialCols;
-  let rows = initialRows;
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-
   const patternTex = gl.createTexture();
+  if (!vbo || !ibo || !patternTex) return null;
+
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, patternTex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    gl.RGBA,
-    cols,
-    rows,
-    0,
-    gl.RGBA,
-    gl.UNSIGNED_BYTE,
-    new Uint8Array(cols * rows * 4)
-  );
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, patternData);
 
-  // Attribute & uniform lookups
-  const sLoc = {
-    aPos: gl.getAttribLocation(shadowProg, "aPos"),
-    aUv: gl.getAttribLocation(shadowProg, "aUv"),
-    uAspect: gl.getUniformLocation(shadowProg, "uAspect"),
-    uYBias: gl.getUniformLocation(shadowProg, "uYBias"),
-    uZoom: gl.getUniformLocation(shadowProg, "uZoom"),
-    uPan: gl.getUniformLocation(shadowProg, "uPan"),
-    uLightShift: gl.getUniformLocation(shadowProg, "uLightShift"),
-    uDarkMode: gl.getUniformLocation(shadowProg, "uDarkMode"),
-    uFabric: gl.getUniformLocation(shadowProg, "uFabric"),
-    uPattern: gl.getUniformLocation(shadowProg, "uPattern"),
-    uViewHalfW: gl.getUniformLocation(shadowProg, "uViewHalfW"),
+  return {
+    shadowProg,
+    clothProg,
+    vbo,
+    ibo,
+    patternTex,
+    sLoc: {
+      aPos: gl.getAttribLocation(shadowProg, "aPos"),
+      aUv: gl.getAttribLocation(shadowProg, "aUv"),
+      uAspect: gl.getUniformLocation(shadowProg, "uAspect"),
+      uYBias: gl.getUniformLocation(shadowProg, "uYBias"),
+      uZoom: gl.getUniformLocation(shadowProg, "uZoom"),
+      uPan: gl.getUniformLocation(shadowProg, "uPan"),
+      uLightShift: gl.getUniformLocation(shadowProg, "uLightShift"),
+      uDarkMode: gl.getUniformLocation(shadowProg, "uDarkMode"),
+      uFabric: gl.getUniformLocation(shadowProg, "uFabric"),
+      uPattern: gl.getUniformLocation(shadowProg, "uPattern"),
+      uViewHalfW: gl.getUniformLocation(shadowProg, "uViewHalfW"),
+    },
+    cLoc: {
+      aPos: gl.getAttribLocation(clothProg, "aPos"),
+      aNormal: gl.getAttribLocation(clothProg, "aNormal"),
+      aUv: gl.getAttribLocation(clothProg, "aUv"),
+      aStretch: gl.getAttribLocation(clothProg, "aStretch"),
+      uPattern: gl.getUniformLocation(clothProg, "uPattern"),
+      uGridSize: gl.getUniformLocation(clothProg, "uGridSize"),
+      uResolution: gl.getUniformLocation(clothProg, "uResolution"),
+      uAspect: gl.getUniformLocation(clothProg, "uAspect"),
+      uYBias: gl.getUniformLocation(clothProg, "uYBias"),
+      uLightShift: gl.getUniformLocation(clothProg, "uLightShift"),
+      uZoom: gl.getUniformLocation(clothProg, "uZoom"),
+      uPan: gl.getUniformLocation(clothProg, "uPan"),
+      uFabric: gl.getUniformLocation(clothProg, "uFabric"),
+      uDarkMode: gl.getUniformLocation(clothProg, "uDarkMode"),
+      uViewHalfW: gl.getUniformLocation(clothProg, "uViewHalfW"),
+    },
   };
+}
 
-  const cLoc = {
-    aPos: gl.getAttribLocation(clothProg, "aPos"),
-    aNormal: gl.getAttribLocation(clothProg, "aNormal"),
-    aUv: gl.getAttribLocation(clothProg, "aUv"),
-    aStretch: gl.getAttribLocation(clothProg, "aStretch"),
-    uPattern: gl.getUniformLocation(clothProg, "uPattern"),
-    uGridSize: gl.getUniformLocation(clothProg, "uGridSize"),
-    uResolution: gl.getUniformLocation(clothProg, "uResolution"),
-    uAspect: gl.getUniformLocation(clothProg, "uAspect"),
-    uYBias: gl.getUniformLocation(clothProg, "uYBias"),
-    uLightShift: gl.getUniformLocation(clothProg, "uLightShift"),
-    uZoom: gl.getUniformLocation(clothProg, "uZoom"),
-    uPan: gl.getUniformLocation(clothProg, "uPan"),
-    uFabric: gl.getUniformLocation(clothProg, "uFabric"),
-    uDarkMode: gl.getUniformLocation(clothProg, "uDarkMode"),
-    uViewHalfW: gl.getUniformLocation(clothProg, "uViewHalfW"),
-  };
+function tryCreateWebGLRenderer(
+  gl: WebGLRenderingContext,
+  canvas: HTMLCanvasElement,
+  initialCols: number,
+  initialRows: number
+): KnitRenderer | null {
+  let cols = initialCols;
+  let rows = initialRows;
+  let lastPattern: Uint8Array = new Uint8Array(cols * rows * 4);
+  let res: GlResources | null = buildGlResources(gl, cols, rows, lastPattern);
+  if (!res) return null;
 
+  let meshNx = 0;
+  let meshNy = 0;
+  let indexCount = 0;
+  let vboBytes = 0;
+  let contextLost = false;
   const strideBytes = VERTEX_STRIDE * 4;
+
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    contextLost = true;
+    res = null;
+    meshNx = 0;
+    meshNy = 0;
+    vboBytes = 0;
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    res = buildGlResources(gl, cols, rows, lastPattern);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  };
+  canvas.addEventListener("webglcontextlost", onContextLost);
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
 
   return {
     isWebGL: true,
@@ -964,32 +1060,47 @@ function tryCreateWebGLRenderer(
         canvas.width = widthPx;
         canvas.height = heightPx;
       }
-      gl.viewport(0, 0, widthPx, heightPx);
+      if (!contextLost) gl.viewport(0, 0, widthPx, heightPx);
     },
     setGridSize(nextCols: number, nextRows: number) {
       if (nextCols === cols && nextRows === rows) return;
       cols = nextCols;
       rows = nextRows;
+      lastPattern = new Uint8Array(cols * rows * 4);
+      if (contextLost || !res) return;
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, patternTex);
-      gl.texImage2D(
-        gl.TEXTURE_2D,
-        0,
-        gl.RGBA,
-        cols,
-        rows,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        new Uint8Array(cols * rows * 4)
-      );
+      gl.bindTexture(gl.TEXTURE_2D, res.patternTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, lastPattern);
     },
     uploadPattern(rgba: Uint8Array) {
+      lastPattern = rgba;
+      if (contextLost || !res) return;
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, patternTex);
+      gl.bindTexture(gl.TEXTURE_2D, res.patternTex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     },
-    render({ cloth, dark, lightX, lightY, zoom = 1, panX = 0, panY = 0, fabric, viewHalfW = VIEW_HALF_W }) {
+    render({ cloth, dark, lightX, lightY, zoom = 1, panX = 0, panY = 0, fabric, viewHalfW = VIEW_HALF_W, shadow = true }) {
+      if (contextLost || !res) return;
+      const { shadowProg, clothProg, vbo, ibo, patternTex, sLoc, cLoc } = res;
+
+      // Dynamically resize GPU buffers whenever a cloth with different nx × ny is rendered
+      if (cloth.nx !== meshNx || cloth.ny !== meshNy) {
+        meshNx = cloth.nx;
+        meshNy = cloth.ny;
+        indexCount = cloth.indices.length;
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cloth.indices, gl.STATIC_DRAW);
+      }
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      if (cloth.vertexData.byteLength !== vboBytes) {
+        vboBytes = cloth.vertexData.byteLength;
+        gl.bufferData(gl.ARRAY_BUFFER, cloth.vertexData, gl.DYNAMIC_DRAW);
+      } else {
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, cloth.vertexData);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+
       const activeFabric = fabric ?? cloth.getFabricStyle();
       const fabricCode =
         activeFabric === "cross"
@@ -1002,40 +1113,37 @@ function tryCreateWebGLRenderer(
       const aspect = canvas.width / Math.max(1, canvas.height);
       const yBias = -0.035 * cloth.height;
 
-      // Upload live 3D vertex positions, smooth normals & knit stretch
-      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, cloth.vertexData);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
       // --- Pass 1: Soft projected 3D cast shadow on the gallery wall ---
-      gl.disable(gl.DEPTH_TEST);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      gl.useProgram(shadowProg);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, patternTex);
-      gl.uniform1i(sLoc.uPattern, 0);
-      gl.uniform1f(sLoc.uFabric, fabricCode);
-      gl.uniform1f(sLoc.uAspect, aspect);
-      gl.uniform1f(sLoc.uYBias, yBias);
-      gl.uniform1f(sLoc.uZoom, zoom);
-      gl.uniform2f(sLoc.uPan, panX, panY);
-      gl.uniform2f(sLoc.uLightShift, lightX, lightY);
-      gl.uniform1f(sLoc.uDarkMode, dark ? 1.0 : 0.0);
-      gl.uniform1f(sLoc.uViewHalfW, viewHalfW);
+      if (shadow) {
+        gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(shadowProg);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, patternTex);
+        gl.uniform1i(sLoc.uPattern, 0);
+        gl.uniform1f(sLoc.uFabric, fabricCode);
+        gl.uniform1f(sLoc.uAspect, aspect);
+        gl.uniform1f(sLoc.uYBias, yBias);
+        gl.uniform1f(sLoc.uZoom, zoom);
+        gl.uniform2f(sLoc.uPan, panX, panY);
+        gl.uniform2f(sLoc.uLightShift, lightX, lightY);
+        gl.uniform1f(sLoc.uDarkMode, dark ? 1.0 : 0.0);
+        gl.uniform1f(sLoc.uViewHalfW, viewHalfW);
 
-      if (sLoc.aPos >= 0) {
-        gl.enableVertexAttribArray(sLoc.aPos);
-        gl.vertexAttribPointer(sLoc.aPos, 3, gl.FLOAT, false, strideBytes, 0);
+        if (sLoc.aPos >= 0) {
+          gl.enableVertexAttribArray(sLoc.aPos);
+          gl.vertexAttribPointer(sLoc.aPos, 3, gl.FLOAT, false, strideBytes, 0);
+        }
+        if (sLoc.aUv >= 0) {
+          gl.enableVertexAttribArray(sLoc.aUv);
+          gl.vertexAttribPointer(sLoc.aUv, 2, gl.FLOAT, false, strideBytes, 6 * 4);
+        }
+        gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
       }
-      if (sLoc.aUv >= 0) {
-        gl.enableVertexAttribArray(sLoc.aUv);
-        gl.vertexAttribPointer(sLoc.aUv, 2, gl.FLOAT, false, strideBytes, 6 * 4);
-      }
-      gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
 
       // --- Pass 2: True 3D depth-buffered knitted wool tapestry mesh ---
       gl.enable(gl.DEPTH_TEST);
@@ -1075,11 +1183,16 @@ function tryCreateWebGLRenderer(
       gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0);
     },
     destroy() {
-      gl.deleteTexture(patternTex);
-      gl.deleteBuffer(vbo);
-      gl.deleteBuffer(ibo);
-      gl.deleteProgram(shadowProg);
-      gl.deleteProgram(clothProg);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      if (res && !contextLost) {
+        gl.deleteTexture(res.patternTex);
+        gl.deleteBuffer(res.vbo);
+        gl.deleteBuffer(res.ibo);
+        gl.deleteProgram(res.shadowProg);
+        gl.deleteProgram(res.clothProg);
+      }
+      res = null;
     },
   };
 }

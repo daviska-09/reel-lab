@@ -1,126 +1,226 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>knit-cloth — 3D WebGL Textile Physics &amp; Shader Demo</title>
+    <title>knit-cloth — 3D WebGL Cloth Physics &amp; Procedural Textile Shaders</title>
     <style>
       :root {
-        color-scheme: dark;
         --bg: #111110;
-        --surface: #191816;
-        --border: #2c2925;
-        --text: #ece8df;
-        --muted: #9b9488;
+        --surface: #181715;
+        --surface-hover: #24211c;
+        --border: #2c2823;
+        --border-strong: #5c5244;
+        --text: #efeae0;
+        --muted: #9b9387;
+        --accent: #d4aa52;
+      }
+      html[data-theme="light"] {
+        --bg: #f3eee4;
+        --surface: #ebe4d6;
+        --surface-hover: #e1d7c4;
+        --border: #d5cbb8;
+        --border-strong: #9f927a;
+        --text: #1c1a17;
+        --muted: #655e53;
+        --accent: #8f651d;
       }
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        min-height: 100vh;
+        min-height: 100dvh;
         background: var(--bg);
         color: var(--text);
-        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
         display: grid;
         grid-template-rows: auto 1fr auto;
+        transition: background-color 180ms ease, color 180ms ease;
       }
-      header, footer {
-        padding: 0.9rem 1.4rem;
+      header {
+        padding: 0.75rem 1.25rem;
         border-bottom: 1px solid var(--border);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 0.75rem 1.25rem;
+        gap: 0.65rem 1.15rem;
       }
-      footer {
-        border-bottom: 0;
-        border-top: 1px solid var(--border);
-        font-size: 0.82rem;
-        color: var(--muted);
+      .brand {
+        display: flex;
+        align-items: baseline;
+        gap: 0.7rem;
       }
       h1 {
         margin: 0;
-        font-size: 1.05rem;
-        font-weight: 500;
-        letter-spacing: -0.01em;
+        font-size: 1rem;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .stats {
+        font: 400 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--muted);
       }
       .controls {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.4rem;
+        gap: 0.35rem 0.45rem;
       }
       .group {
         display: inline-flex;
-        gap: 0.25rem;
-        padding-right: 0.5rem;
+        align-items: center;
+        gap: 0.22rem;
+        padding-right: 0.45rem;
         border-right: 1px solid var(--border);
       }
-      button, label.btn {
-        font: 500 0.78rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        padding: 0.45rem 0.65rem;
+      .group:last-child {
+        padding-right: 0;
+        border-right: 0;
+      }
+      button, select, label.btn {
+        font: 500 0.74rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        padding: 0.4rem 0.58rem;
         border-radius: 6px;
         border: 1px solid var(--border);
         background: var(--surface);
         color: var(--muted);
         cursor: pointer;
+        transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
       }
-      button:hover, label.btn:hover, button[aria-pressed="true"] {
+      select {
+        padding-right: 0.45rem;
         color: var(--text);
-        border-color: #5c5346;
-        background: #24211c;
+      }
+      button:hover, select:hover, label.btn:hover, button[aria-pressed="true"] {
+        color: var(--text);
+        border-color: var(--border-strong);
+        background: var(--surface-hover);
       }
       main {
         position: relative;
         display: grid;
         place-items: center;
-        padding: 1rem;
         min-height: 0;
+        padding: 0.5rem 1rem;
+        overflow: hidden;
       }
       knit-cloth {
-        width: min(94vw, 980px);
-        height: min(74vh, 620px);
+        width: min(96vw, 1120px);
+        height: min(76dvh, 680px);
         aspect-ratio: auto;
+      }
+      .subbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6rem 1.2rem;
+        padding: 0.65rem 1.25rem;
+        border-top: 1px solid var(--border);
+        font: 400 0.74rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--muted);
+      }
+      .subbar-left, .subbar-right {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem 0.75rem;
+      }
+      .subbar a {
+        color: var(--text);
+        text-decoration: underline;
+        text-underline-offset: 2px;
       }
       .drop-overlay {
         position: fixed;
         inset: 0;
         display: none;
         place-items: center;
-        background: rgb(14 13 11 / 0.82);
-        border: 2px dashed #c89b44;
-        font: 500 1.1rem/1.4 ui-monospace, monospace;
+        background: rgb(14 13 11 / 0.84);
+        border: 2px dashed var(--accent);
+        color: #f3eee4;
+        font: 500 1.05rem/1.4 ui-monospace, monospace;
         pointer-events: none;
+        z-index: 20;
       }
       body.dragging .drop-overlay { display: grid; }
       input[type="file"] { display: none; }
-      a { color: var(--text); }
+      .zoom-val {
+        min-width: 2.6rem;
+        text-align: center;
+        font: 500 0.74rem/1 ui-monospace, monospace;
+        color: var(--text);
+      }
     </style>
   </head>
   <body>
     <header>
-      <h1>knit-cloth</h1>
+      <div class="brand">
+        <h1>knit-cloth</h1>
+        <span class="stats" id="statsReadout">WebGL · 32×20 mesh</span>
+      </div>
+
       <div class="controls">
+        <div class="group" role="group" aria-label="Artwork preset">
+          <select id="artSelect" aria-label="Sample artwork">
+            <option value="crest">Millefleurs Crest</option>
+            <option value="fairisle">Nordic Fair Isle</option>
+            <option value="botanical">Botanical Lace</option>
+            <option value="wave">Animated Weave</option>
+          </select>
+          <label class="btn" title="Drop or upload any PNG, JPG, SVG or GIF">
+            Upload
+            <input type="file" id="fileInput" accept="image/*" />
+          </label>
+        </div>
+
         <div class="group" role="group" aria-label="Fabric craft">
           <button type="button" data-fabric="knit" aria-pressed="true">Knit</button>
           <button type="button" data-fabric="cross" aria-pressed="false">Cross-Stitch</button>
           <button type="button" data-fabric="weave" aria-pressed="false">Weave</button>
           <button type="button" data-fabric="filet" aria-pressed="false">Filet Lace</button>
         </div>
+
+        <div class="group" role="group" aria-label="Palette and dithering">
+          <select id="paletteSelect" aria-label="Yarn palette">
+            <option value="">Original colours</option>
+            <option value="medieval">Medieval dye</option>
+            <option value="nordic">Nordic wool</option>
+            <option value="redwork">1913 Redwork</option>
+            <option value="undyed">Undyed fleece</option>
+            <option value="botanical">Botanical</option>
+            <option value="risograph">Risograph</option>
+          </select>
+          <select id="ditherSelect" aria-label="Yarn dithering">
+            <option value="atkinson">Atkinson</option>
+            <option value="ordered">Bayer 4×4</option>
+            <option value="none">No dither</option>
+          </select>
+        </div>
+
         <div class="group" role="group" aria-label="Hanging pins">
           <button type="button" data-pins="rod" aria-pressed="true">Rod</button>
           <button type="button" data-pins="corners" aria-pressed="false">2 Pins</button>
           <button type="button" data-pins="frame" aria-pressed="false">4 Pins</button>
+          <button type="button" id="dropBtn" title="Unpin all — then grab a corner off the floor">Drop</button>
         </div>
+
         <div class="group" role="group" aria-label="Wind">
-          <button type="button" id="windBtn">Wind: Calm</button>
-          <button type="button" id="gustBtn">Gust</button>
-          <button type="button" id="resetBtn">Reset</button>
+          <button type="button" id="windBtn">Calm</button>
+          <button type="button" id="gustBtn" title="Sweep a wind gust across the cloth (G)">Gust</button>
         </div>
-        <label class="btn">
-          Drop / Upload Image
-          <input type="file" id="fileInput" accept="image/*" />
-        </label>
+
+        <div class="group" role="group" aria-label="Zoom">
+          <button type="button" id="zoomOutBtn" aria-label="Zoom out">−</button>
+          <span class="zoom-val" id="zoomLabel">1.0×</span>
+          <button type="button" id="zoomInBtn" aria-label="Zoom in">+</button>
+        </div>
+
+        <div class="group">
+          <button type="button" id="themeBtn" title="Toggle dark/light gallery wall">Light</button>
+          <button type="button" id="resetBtn" title="Reset cloth and zoom (0)">Reset</button>
+          <button type="button" id="copyBtn" title="Copy <knit-cloth> HTML snippet">Copy HTML</button>
+        </div>
       </div>
     </header>
 
@@ -131,88 +231,259 @@
         pins="rod"
         wind="calm"
         theme="dark"
+        dither="atkinson"
         show-pins
         zoomable
       ></knit-cloth>
     </main>
 
-    <footer>
-      <span>Drag cloth to lift &amp; fold · Click brass pins to unpin · Scroll for 12× macro yarn · Shift-drag to pan · Drop any PNG/JPG/SVG</span>
-      <span>Zero dependencies · MIT</span>
+    <footer class="subbar">
+      <div class="subbar-left">
+        <span>Drag to lift &amp; fold · Two-finger stretch on touch · Click brass pins · Drop to floor &amp; pick up · Scroll to 12× macro · Drop any image</span>
+      </div>
+      <div class="subbar-right">
+        <a href="https://github.com/jackoregankenny/knit-cloth" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://jackoregankenny.com/demo/knit/" target="_blank" rel="noreferrer">Full Gallery</a>
+      </div>
     </footer>
 
-    <div class="drop-overlay">Drop an image to knit it in 3D</div>
+    <div class="drop-overlay">Drop any PNG, JPG or SVG to knit it in 3D</div>
 
     <script type="module">
       import "../dist/element.js";
 
       const el = document.getElementById("cloth");
+      const statsEl = document.getElementById("statsReadout");
+      const artSelect = document.getElementById("artSelect");
+      const paletteSelect = document.getElementById("paletteSelect");
+      const ditherSelect = document.getElementById("ditherSelect");
       const fabricBtns = document.querySelectorAll("[data-fabric]");
       const pinBtns = document.querySelectorAll("[data-pins]");
+      const dropBtn = document.getElementById("dropBtn");
       const windBtn = document.getElementById("windBtn");
       const gustBtn = document.getElementById("gustBtn");
+      const zoomInBtn = document.getElementById("zoomInBtn");
+      const zoomOutBtn = document.getElementById("zoomOutBtn");
+      const zoomLabel = document.getElementById("zoomLabel");
+      const themeBtn = document.getElementById("themeBtn");
       const resetBtn = document.getElementById("resetBtn");
+      const copyBtn = document.getElementById("copyBtn");
       const fileInput = document.getElementById("fileInput");
 
-      // Paint a crisp heraldic crest onto an offscreen canvas as the initial sample artwork
-      const art = document.createElement("canvas");
-      art.width = 144;
-      art.height = 90;
-      const ctx = art.getContext("2d");
-      ctx.fillStyle = "#17231e";
-      ctx.fillRect(0, 0, 144, 90);
-      // Border
-      ctx.strokeStyle = "#b8442c";
-      ctx.lineWidth = 4;
-      ctx.strokeRect(4, 4, 136, 82);
-      ctx.strokeStyle = "#d9b45c";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(8, 8, 128, 74);
-      // Night sky + crescent + sun/star
-      ctx.fillStyle = "#20334a";
-      ctx.fillRect(10, 10, 124, 34);
-      ctx.fillStyle = "#e8c86a";
-      ctx.beginPath();
-      ctx.arc(32, 24, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#20334a";
-      ctx.beginPath();
-      ctx.arc(35, 22, 6, 0, Math.PI * 2);
-      ctx.fill();
-      // Rolling meadow
-      ctx.fillStyle = "#3c6137";
-      ctx.beginPath();
-      ctx.moveTo(10, 52);
-      ctx.quadraticCurveTo(72, 36, 134, 52);
-      ctx.lineTo(134, 80);
-      ctx.lineTo(10, 80);
-      ctx.closePath();
-      ctx.fill();
-      // Cream heraldic diamond crest
-      ctx.fillStyle = "#efe6d2";
-      ctx.beginPath();
-      ctx.moveTo(72, 22);
-      ctx.lineTo(94, 46);
-      ctx.lineTo(72, 70);
-      ctx.lineTo(50, 46);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#9d2d24";
-      ctx.beginPath();
-      ctx.moveTo(72, 31);
-      ctx.lineTo(84, 46);
-      ctx.lineTo(72, 61);
-      ctx.lineTo(60, 46);
-      ctx.closePath();
-      ctx.fill();
-      el.source = art;
+      let currentZoom = 1.0;
+      let uploadedUrl = null;
+
+      el.onStats = ({ fps, physicsMs }) => {
+        statsEl.textContent = `${fps} fps · ${physicsMs.toFixed(2)} ms physics`;
+      };
+
+      el.addEventListener("knit-zoom", (e) => {
+        currentZoom = e.detail.zoom;
+        zoomLabel.textContent = `${currentZoom.toFixed(1)}×`;
+      });
+
+      // --- 4 Built-in Procedural Studio Artworks ---
+      function makeCrestCanvas() {
+        const c = document.createElement("canvas");
+        c.width = 160;
+        c.height = 100;
+        const g = c.getContext("2d");
+        g.fillStyle = "#16241b";
+        g.fillRect(0, 0, 160, 100);
+        // Indigo twilight sky
+        g.fillStyle = "#1f324a";
+        g.fillRect(9, 9, 142, 34);
+        // Crescent moon & stars
+        g.fillStyle = "#e4c262";
+        g.beginPath(); g.arc(28, 22, 7.5, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#1f324a";
+        g.beginPath(); g.arc(31.5, 20, 6.2, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#f2e5b8";
+        for (const [sx, sy] of [[54,16],[72,13],[104,17],[126,14],[138,24],[44,28],[118,29]]) {
+          g.fillRect(sx, sy, 2, 2);
+        }
+        // Distant hilltop keep
+        g.fillStyle = "#7a766d";
+        g.fillRect(114, 24, 22, 19);
+        g.fillRect(111, 20, 7, 23);
+        g.fillRect(132, 21, 7, 22);
+        g.fillStyle = "#9d2f24";
+        g.beginPath(); g.moveTo(110, 20); g.lineTo(114.5, 13); g.lineTo(119, 20); g.fill();
+        g.beginPath(); g.moveTo(131, 21); g.lineTo(135.5, 14); g.lineTo(140, 21); g.fill();
+        // Rolling woodland meadow
+        g.fillStyle = "#2b4628";
+        g.beginPath();
+        g.moveTo(9, 46); g.quadraticCurveTo(80, 34, 151, 46);
+        g.lineTo(151, 91); g.lineTo(9, 91); g.closePath(); g.fill();
+        g.fillStyle = "#3f6537";
+        g.beginPath();
+        g.moveTo(9, 68); g.quadraticCurveTo(80, 56, 151, 68);
+        g.lineTo(151, 91); g.lineTo(9, 91); g.closePath(); g.fill();
+        // Millefleurs blossoms
+        const blooms = [
+          [22,56,"#e6dfd0"],[34,64,"#c9493b"],[45,54,"#e0ba58"],[27,76,"#799cb8"],
+          [42,80,"#e6dfd0"],[114,56,"#e0ba58"],[128,62,"#c9493b"],[138,54,"#e6dfd0"],
+          [120,76,"#799cb8"],[136,79,"#e0ba58"],[62,82,"#c9493b"],[98,81,"#e6dfd0"]
+        ];
+        for (const [bx, by, col] of blooms) {
+          g.fillStyle = col;
+          g.fillRect(bx - 1, by, 3, 1);
+          g.fillRect(bx, by - 1, 1, 3);
+        }
+        // Central heraldic lozenge & gilded oak-leaf crown
+        g.fillStyle = "#ede3cc";
+        g.beginPath();
+        g.moveTo(80, 20); g.lineTo(106, 50); g.lineTo(80, 80); g.lineTo(54, 50); g.closePath(); g.fill();
+        g.fillStyle = "#982a20";
+        g.beginPath();
+        g.moveTo(80, 28); g.lineTo(98, 50); g.lineTo(80, 72); g.lineTo(62, 50); g.closePath(); g.fill();
+        g.fillStyle = "#e0ba58";
+        g.beginPath();
+        g.moveTo(80, 38); g.lineTo(89, 50); g.lineTo(80, 62); g.lineTo(71, 50); g.closePath(); g.fill();
+        // Woven geometric border
+        g.strokeStyle = "#982a20"; g.lineWidth = 6; g.strokeRect(4, 4, 152, 92);
+        g.strokeStyle = "#d9b359"; g.lineWidth = 1.5; g.strokeRect(8.5, 8.5, 143, 83);
+        g.fillStyle = "#efe5ce";
+        for (let x = 8; x <= 152; x += 8) { g.fillRect(x, 3, 2, 2); g.fillRect(x, 95, 2, 2); }
+        for (let y = 10; y <= 90; y += 8) { g.fillRect(3, y, 2, 2); g.fillRect(155, y, 2, 2); }
+        return c;
+      }
+
+      function makeFairIsleCanvas() {
+        const c = document.createElement("canvas");
+        c.width = 144;
+        c.height = 96;
+        const g = c.getContext("2d");
+        g.fillStyle = "#192638";
+        g.fillRect(0, 0, 144, 96);
+        // Horizontal Fair Isle bands
+        const band = (y, h, col) => { g.fillStyle = col; g.fillRect(0, y, 144, h); };
+        band(6, 2, "#d8a657"); band(10, 10, "#9f392a"); band(22, 2, "#d8a657");
+        band(72, 2, "#d8a657"); band(76, 10, "#9f392a"); band(88, 2, "#d8a657");
+        // Zigzag diamonds in red bands
+        g.fillStyle = "#f0e7d4";
+        for (let x = 0; x < 144; x += 12) {
+          for (const cy of [15, 81]) {
+            g.beginPath();
+            g.moveTo(x + 6, cy - 4); g.lineTo(x + 10, cy); g.lineTo(x + 6, cy + 4); g.lineTo(x + 2, cy);
+            g.closePath(); g.fill();
+          }
+        }
+        // Three 8-point Nordic Selburose stars across the centre
+        for (const cx of [30, 72, 114]) {
+          const cy = 48;
+          g.strokeStyle = "#f0e7d4";
+          g.lineWidth = 3;
+          g.beginPath();
+          g.moveTo(cx - 17, cy); g.lineTo(cx + 17, cy);
+          g.moveTo(cx, cy - 17); g.lineTo(cx, cy + 17);
+          g.moveTo(cx - 12, cy - 12); g.lineTo(cx + 12, cy + 12);
+          g.moveTo(cx + 12, cy - 12); g.lineTo(cx - 12, cy + 12);
+          g.stroke();
+          g.fillStyle = "#d8a657";
+          g.beginPath(); g.arc(cx, cy, 4.5, 0, Math.PI * 2); g.fill();
+          g.fillStyle = "#9f392a";
+          g.fillRect(cx - 1.5, cy - 1.5, 3, 3);
+        }
+        return c;
+      }
+
+      function makeBotanicalCanvas() {
+        const c = document.createElement("canvas");
+        c.width = 112;
+        c.height = 112;
+        const g = c.getContext("2d");
+        g.clearRect(0, 0, 112, 112);
+        // Transparent background -> automatic open Filet Lace net & crisp Cross-Stitch motif!
+        g.strokeStyle = "#7c1215";
+        g.lineWidth = 3;
+        g.strokeRect(5, 5, 102, 102);
+        g.lineWidth = 1.5;
+        g.strokeRect(10, 10, 92, 92);
+        // Central stylized medieval rose & symmetrical leaves
+        g.fillStyle = "#7c1215";
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          const px = 56 + Math.cos(a) * 20;
+          const py = 56 + Math.sin(a) * 20;
+          g.beginPath(); g.arc(px, py, 10, 0, Math.PI * 2); g.fill();
+        }
+        g.globalCompositeOperation = "destination-out";
+        g.beginPath(); g.arc(56, 56, 10, 0, Math.PI * 2); g.fill();
+        g.globalCompositeOperation = "source-over";
+        g.beginPath(); g.arc(56, 56, 6, 0, Math.PI * 2); g.fill();
+        // Corner trefoils
+        for (const [cx, cy] of [[22,22],[90,22],[22,90],[90,90]]) {
+          g.beginPath(); g.arc(cx, cy, 5, 0, Math.PI * 2); g.fill();
+        }
+        return c;
+      }
+
+      const animatedWaveSource = {
+        cols: 128,
+        rows: 80,
+        cycleSeconds: 7,
+        fps: 24,
+        render(phase, { cols, rows, data }) {
+          const tau = phase * Math.PI * 2;
+          for (let y = 0; y < rows; y++) {
+            for (let x = 0; x < cols; x++) {
+              const i = (y * cols + x) * 4;
+              const border = x < 3 || x >= cols - 3 || y < 3 || y >= rows - 3;
+              const u = (x / cols) * 2 - 1;
+              const v = (y / rows) * 2 - 1;
+              const r = Math.hypot(u, v);
+              const w =
+                Math.sin(r * 10 - tau) +
+                Math.cos((u * 4.5 + v * 3.0) + tau) * 0.65;
+              if (border) {
+                data[i] = 186; data[i + 1] = 144; data[i + 2] = 66; data[i + 3] = 255;
+              } else if (w > 0.65) {
+                data[i] = 236; data[i + 1] = 226; data[i + 2] = 204; data[i + 3] = 255;
+              } else if (w > 0.05) {
+                data[i] = 152; data[i + 1] = 46; data[i + 2] = 36; data[i + 3] = 255;
+              } else if (w > -0.55) {
+                data[i] = 44; data[i + 1] = 74; data[i + 2] = 104; data[i + 3] = 255;
+              } else {
+                data[i] = 22; data[i + 1] = 32; data[i + 2] = 44; data[i + 3] = 160;
+              }
+            }
+          }
+        },
+      };
+
+      const presets = {
+        crest: makeCrestCanvas(),
+        fairisle: makeFairIsleCanvas(),
+        botanical: makeBotanicalCanvas(),
+        wave: animatedWaveSource,
+      };
+
+      function applyArtwork(key) {
+        uploadedUrl = null;
+        el.removeAttribute("src");
+        el.source = presets[key] ?? presets.crest;
+        if (key === "botanical" && el.getAttribute("fabric") === "knit") {
+          setFabric("filet");
+        }
+      }
+
+      function setFabric(style) {
+        el.setAttribute("fabric", style);
+        fabricBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fabric === style)));
+      }
+
+      artSelect.addEventListener("change", () => applyArtwork(artSelect.value));
+      paletteSelect.addEventListener("change", () => {
+        if (paletteSelect.value) el.setAttribute("palette", paletteSelect.value);
+        else el.removeAttribute("palette");
+      });
+      ditherSelect.addEventListener("change", () => {
+        el.setAttribute("dither", ditherSelect.value);
+      });
 
       fabricBtns.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const style = btn.dataset.fabric;
-          el.setAttribute("fabric", style);
-          fabricBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-        });
+        btn.addEventListener("click", () => setFabric(btn.dataset.fabric));
       });
 
       pinBtns.forEach((btn) => {
@@ -223,23 +494,64 @@
         });
       });
 
+      dropBtn.addEventListener("click", () => {
+        el.unpinAll();
+        pinBtns.forEach((b) => b.setAttribute("aria-pressed", "false"));
+      });
+
       const winds = ["calm", "breeze", "gale"];
       let windIdx = 0;
       windBtn.addEventListener("click", () => {
         windIdx = (windIdx + 1) % winds.length;
         const w = winds[windIdx];
         el.setAttribute("wind", w);
-        windBtn.textContent = "Wind: " + w[0].toUpperCase() + w.slice(1);
+        windBtn.textContent = w[0].toUpperCase() + w.slice(1);
       });
       gustBtn.addEventListener("click", () => el.gust());
-      resetBtn.addEventListener("click", () => el.reset());
+      zoomInBtn.addEventListener("click", () => el.setZoom(currentZoom * 1.4));
+      zoomOutBtn.addEventListener("click", () => el.setZoom(currentZoom / 1.4));
+      resetBtn.addEventListener("click", () => {
+        el.reset();
+        el.setAttribute("pins", "rod");
+        pinBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pins === "rod")));
+      });
+
+      themeBtn.addEventListener("click", () => {
+        const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", next);
+        el.setAttribute("theme", next);
+        themeBtn.textContent = next === "dark" ? "Light" : "Dark";
+      });
+
+      copyBtn.addEventListener("click", async () => {
+        const attrs = [
+          `src="/your-image.png"`,
+          `fabric="${el.getAttribute("fabric") || "knit"}"`,
+          `pins="${el.getAttribute("pins") || "rod"}"`,
+          `wind="${el.getAttribute("wind") || "calm"}"`,
+        ];
+        if (paletteSelect.value) {
+          attrs.push(`palette="${paletteSelect.value}"`);
+          if (ditherSelect.value !== "none") attrs.push(`dither="${ditherSelect.value}"`);
+        }
+        attrs.push("show-pins", "zoomable");
+        const snippet = `<knit-cloth ${attrs.join(" ")}></knit-cloth>`;
+        try {
+          await navigator.clipboard.writeText(snippet);
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => { copyBtn.textContent = "Copy HTML"; }, 1400);
+        } catch {
+          copyBtn.textContent = snippet;
+        }
+      });
 
       function loadFile(file) {
         if (!file || !file.type.startsWith("image/")) return;
-        const url = URL.createObjectURL(file);
+        if (uploadedUrl) URL.revokeObjectURL(uploadedUrl);
+        uploadedUrl = URL.createObjectURL(file);
         el.source = null;
-        el.setAttribute("cols", "144");
-        el.setAttribute("src", url);
+        el.setAttribute("cols", "150");
+        el.setAttribute("src", uploadedUrl);
       }
 
       fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0]));
@@ -255,6 +567,19 @@
         document.body.classList.remove("dragging");
         loadFile(e.dataTransfer?.files?.[0]);
       });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
+        if (e.key === "g" || e.key === "G") el.gust();
+        else if (e.key === "0") resetBtn.click();
+        else if (e.key === "f" || e.key === "F") {
+          const order = ["knit", "cross", "weave", "filet"];
+          const cur = el.getAttribute("fabric") || "knit";
+          setFabric(order[(order.indexOf(cur) + 1) % order.length]);
+        }
+      });
+
+      applyArtwork("crest");
     </script>
   </body>
 </html>

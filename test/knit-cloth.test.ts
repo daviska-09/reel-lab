@@ -10,6 +10,7 @@ import {
   screenUVToWorld,
   VERTEX_STRIDE,
   worldToScreenUV,
+  YARN_PALETTES,
 } from "../src/index";
 
 function segTriHit(
@@ -227,5 +228,47 @@ describe("projection & stitch source helpers", () => {
   test("createDefaultSwatch generates valid RGBA stitch data", () => {
     const swatch = createDefaultSwatch(48, 32);
     expect(swatch.data.length).toBe(48 * 32 * 4);
+  });
+
+  test("Atkinson and Bayer ordered dithering map gradients strictly into the named yarn palette", () => {
+    const cols = 16;
+    const rows = 16;
+    const src = new Uint8ClampedArray(cols * rows * 4);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const i = (y * cols + x) * 4;
+        const v = Math.round(((x + y) / (cols + rows - 2)) * 255);
+        src[i] = v;
+        src[i + 1] = Math.round(v * 0.85);
+        src[i + 2] = Math.round(v * 0.7);
+        src[i + 3] = 255;
+      }
+    }
+    const allowed = new Set(YARN_PALETTES.redwork.map(([r, g, b]) => `${r},${g},${b}`));
+    for (const dither of ["atkinson", "ordered"] as const) {
+      const grid = resampleImageData(src, cols, rows, cols, rows, {
+        palette: "redwork",
+        dither,
+      });
+      const seen = new Set<string>();
+      for (let i = 0; i < grid.data.length; i += 4) {
+        const key = `${grid.data[i]},${grid.data[i + 1]},${grid.data[i + 2]}`;
+        expect(allowed.has(key)).toBe(true);
+        seen.add(key);
+      }
+      expect(seen.size).toBe(2);
+    }
+  });
+
+  test("smoothing: false preserves sharp pixel-art edges without blending", () => {
+    const src = new Uint8ClampedArray([
+      255, 0, 0, 255,  0, 0, 255, 255,
+      255, 0, 0, 255,  0, 0, 255, 255,
+    ]);
+    const grid = resampleImageData(src, 2, 2, 4, 2, { smoothing: false, filetMode: "none" });
+    expect(grid.data[0]).toBe(255);
+    expect(grid.data[2]).toBe(0);
+    expect(grid.data[8]).toBe(0);
+    expect(grid.data[10]).toBe(255);
   });
 });

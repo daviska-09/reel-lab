@@ -1,15 +1,17 @@
-// High-level interactive 3D cloth controller binding KnitCloth + KnitRenderer to a canvas.
+// High-level interactive 3D cloth controller binding KnitCloth + KnitRenderer (or KnitPool) to a canvas.
 
 import {
   type ClothPointer,
   type FabricStyle,
   KnitCloth,
+  type KnitClothOptions,
   type PinMarker,
   type PinPreset,
   type WindPreset,
 } from "./cloth";
 import {
   createKnitRenderer,
+  type KnitPool,
   type KnitRenderer,
   screenUVToWorld,
   worldToScreenUV,
@@ -18,20 +20,29 @@ import {
   type AnimatedStitchSource,
   createDefaultSwatch,
   isAnimatedStitchSource,
+  isVideoInput,
   loadStitchSource,
   type StitchGrid,
   type StitchSource,
   type StitchSourceOptions,
+  videoToAnimatedSource,
 } from "./source";
 
 export type ThemeMode = "auto" | "light" | "dark";
 export type DragMode = "tug" | "pan";
 
+export interface KnitFrameStats {
+  fps: number;
+  physicsMs: number;
+}
+
 export interface MountKnitClothOptions {
-  /** Artwork to weave/knit: image URL, <img>, <canvas>, ImageData, StitchGrid, or live animation. */
+  /** Artwork to weave/knit: image URL, SVG string, <img>, <canvas>, <video>, ImageData, StitchGrid, or live animation. */
   source?: StitchSource;
-  /** Options used when converting an image/URL/canvas into stitches. */
+  /** Options used when converting an image/URL/canvas/video into stitches. */
   sourceOptions?: StitchSourceOptions;
+  /** Cloth simulation mesh resolution (`{ nx, ny }`, default `32 × 20`). */
+  mesh?: KnitClothOptions;
   /** Fabric craft shader & anisotropic physics profile (default `"knit"`). */
   fabric?: FabricStyle;
   /** Initial hanging pin layout (default `"rod"`). */
@@ -40,7 +51,11 @@ export interface MountKnitClothOptions {
   wind?: WindPreset;
   /** Surface lighting/shadow theme (default `"auto"`). */
   theme?: ThemeMode;
-  /** Enable pointer drag/fold & hover brush interaction (default `true`). */
+  /** Render the projected wall cast shadow behind the cloth (default `true`). */
+  shadow?: boolean;
+  /** Optional shared WebGL renderer pool for rendering many cloths with 1 WebGL context. */
+  pool?: KnitPool | null;
+  /** Enable pointer drag/fold, multi-touch 2-hand stretch & hover brush (default `true`). */
   interactive?: boolean;
   /** Enable scroll-wheel macro zoom up to 12× and shift-drag panning (default `false`). */
   zoomable?: boolean;
@@ -62,15 +77,20 @@ export interface MountKnitClothOptions {
   onPinToggle?: (markers: PinMarker[]) => void;
   /** Called when zoom level changes. */
   onZoomChange?: (zoom: number) => void;
+  /** Optional periodic telemetry callback (~2 Hz) reporting live FPS and physics solve ms/frame. */
+  onStats?: (stats: KnitFrameStats) => void;
 }
 
 export interface KnitClothController {
   readonly cloth: KnitCloth;
-  readonly renderer: KnitRenderer;
+  readonly renderer: KnitRenderer | null;
   setFabric(style: FabricStyle): void;
   setPins(preset: PinPreset): void;
+  unpinAll(): void;
   setWind(preset: WindPreset): void;
+  setGravity(gx: number, gy: number, gz?: number): void;
   setTheme(theme: ThemeMode): void;
+  setShadow(enabled: boolean): void;
   setDragMode(mode: DragMode): void;
   setZoom(zoom: number, anchorClientX?: number, anchorClientY?: number): void;
   setSource(source: StitchSource, options?: StitchSourceOptions): Promise<void>;
@@ -105,6 +125,9 @@ export function mountKnitCloth(
   let windPreset: WindPreset = options.wind ?? "calm";
   let theme: ThemeMode = options.theme ?? "auto";
   let dark = resolveDark(theme);
+  let shadow = options.shadow ?? true;
+  const meshOpts = options.mesh;
+  const pool = options.pool ?? null;
   const interactive = options.interactive ?? true;
   const zoomable = options.zoomable ?? false;
   const maxZoom = Math.max(1, options.maxZoom ?? 12);
@@ -115,9 +138,9 @@ export function mountKnitCloth(
 
   let grid: StitchGrid = createDefaultSwatch();
   let animated: AnimatedStitchSource | null = null;
-  let cloth = new KnitCloth(grid.cols / grid.rows, pinPreset, windPreset);
+  let cloth = new KnitCloth(grid.cols / grid.rows, pinPreset, windPreset, meshOpts);
   cloth.setFabricStyle(fabric);
-  const renderer = createKnitRenderer(canvas, grid.cols, grid.rows);
+  const renderer = pool ? null : createKnitRenderer(canvas, grid.cols, grid.rows);
 
   let destroyed = false;
   let paused = false;
@@ -138,14 +161,21 @@ export function mountKnitCloth(
   let targetLightX = 0;
   let targetLightY = 0;
 
-  let pointer: ClothPointer | null = null;
-  let activePointerId: number | null = null;
-  let panning = false;
+  // Multi-touch / simultaneous pointer state (up to 4 simultaneous grabs + hover)
+  const downPointers = new Map<number, ClothPointer>();
+  const stepPointers: ClothPointer[] = [];
+  let hoverPointer: ClothPointer | null = null;
+  let panPointerId: number | null = null;
   let panStartX = 0;
   let panStartY = 0;
   let panOriginX = 0;
   let panOriginY = 0;
   let sourceGen = 0;
+
+  // Lightweight telemetry accumulator (fires at ~2 Hz when onStats is provided)
+  let statsFrames = 0;
+  let statsPhysicsMs = 0;
+  let statsWindowStart = 0;
 
   const reducedMotion =
     typeof window !== "undefined" && typeof window.matchMedia === "function"
@@ -176,7 +206,14 @@ export function mountKnitCloth(
     });
 
     const dpr = Math.min((typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, maxDpr);
-    renderer.resize(Math.max(2, Math.round(cssW * dpr)), Math.max(2, Math.round(cssH * dpr)));
+    const wPx = Math.max(2, Math.round(cssW * dpr));
+    const hPx = Math.max(2, Math.round(cssH * dpr));
+    if (renderer) {
+      renderer.resize(wPx, hPx);
+    } else if (canvas.width !== wPx || canvas.height !== hPx) {
+      canvas.width = wPx;
+      canvas.height = hPx;
+    }
     renderPinDots();
   }
 
@@ -213,7 +250,7 @@ export function mountKnitCloth(
       btn.title = m.pinned ? "Click to unpin" : "Click to re-pin";
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        cloth.togglePinNear(m.x, m.y, 0.15);
+        cloth.setPinned(m.index, !m.pinned);
         renderPinDots();
         options.onPinToggle?.(cloth.getPinMarkers());
         if (paused || reducedMotion?.matches) renderOnce();
@@ -224,7 +261,7 @@ export function mountKnitCloth(
 
   function renderOnce() {
     if (destroyed) return;
-    renderer.render({
+    const params = {
       cloth,
       dark,
       lightX,
@@ -234,7 +271,13 @@ export function mountKnitCloth(
       panY,
       fabric,
       viewHalfW,
-    });
+      shadow,
+    };
+    if (pool) {
+      pool.renderToCanvas(canvas, grid.cols, grid.rows, grid.data, params);
+    } else {
+      renderer?.render(params);
+    }
   }
 
   function tick(now: number) {
@@ -257,14 +300,38 @@ export function mountKnitCloth(
         lastAnimStep = step;
         const phase = cycle > 0 ? (elapsed / cycle) % 1 : 0;
         animated.render(phase, grid);
-        renderer.uploadPattern(grid.data);
+        renderer?.uploadPattern(grid.data);
       }
     }
 
-    cloth.step(elapsed, dt, pointer);
-    if (pointer) {
-      pointer.vx *= 0.45;
-      pointer.vy *= 0.45;
+    stepPointers.length = 0;
+    if (downPointers.size > 0) {
+      for (const p of downPointers.values()) stepPointers.push(p);
+    } else if (hoverPointer) {
+      stepPointers.push(hoverPointer);
+    }
+
+    const t0 = options.onStats ? performance.now() : 0;
+    cloth.step(elapsed, dt, stepPointers.length > 0 ? stepPointers : null);
+    if (options.onStats) {
+      statsPhysicsMs += performance.now() - t0;
+      statsFrames++;
+      if (!statsWindowStart) statsWindowStart = now;
+      else if (now - statsWindowStart >= 500) {
+        const secs = (now - statsWindowStart) / 1000;
+        options.onStats({
+          fps: Math.round(statsFrames / secs),
+          physicsMs: Number((statsPhysicsMs / statsFrames).toFixed(2)),
+        });
+        statsFrames = 0;
+        statsPhysicsMs = 0;
+        statsWindowStart = now;
+      }
+    }
+
+    if (hoverPointer) {
+      hoverPointer.vx *= 0.45;
+      hoverPointer.vy *= 0.45;
     }
     lightX += (targetLightX - lightX) * 0.08;
     lightY += (targetLightY - lightY) * 0.08;
@@ -291,11 +358,13 @@ export function mountKnitCloth(
     animated = nextAnimated;
     lastAnimStep = -1;
     if (aspectChanged) {
-      cloth = new KnitCloth(grid.cols / grid.rows, pinPreset, windPreset);
+      cloth = new KnitCloth(grid.cols / grid.rows, pinPreset, windPreset, meshOpts);
       cloth.setFabricStyle(fabric);
     }
-    renderer.setGridSize(grid.cols, grid.rows);
-    renderer.uploadPattern(grid.data);
+    if (renderer) {
+      renderer.setGridSize(grid.cols, grid.rows);
+      renderer.uploadPattern(grid.data);
+    }
     syncFramingAndBounds();
     renderOnce();
     options.onLoad?.(grid);
@@ -303,7 +372,20 @@ export function mountKnitCloth(
 
   async function setSource(source: StitchSource, sourceOpts?: StitchSourceOptions) {
     const gen = ++sourceGen;
+    const opts = sourceOpts ?? options.sourceOptions;
     try {
+      if (isVideoInput(source)) {
+        const videoAnim = videoToAnimatedSource(source, opts);
+        const nextGrid: StitchGrid = {
+          cols: videoAnim.cols,
+          rows: videoAnim.rows,
+          data: new Uint8Array(videoAnim.cols * videoAnim.rows * 4),
+        };
+        videoAnim.render(0, nextGrid);
+        if (destroyed || gen !== sourceGen) return;
+        applyGrid(nextGrid, videoAnim);
+        return;
+      }
       if (isAnimatedStitchSource(source)) {
         const nextGrid: StitchGrid = {
           cols: source.cols,
@@ -315,7 +397,7 @@ export function mountKnitCloth(
         applyGrid(nextGrid, source);
         return;
       }
-      const nextGrid = await loadStitchSource(source, sourceOpts ?? options.sourceOptions);
+      const nextGrid = await loadStitchSource(source, opts);
       if (destroyed || gen !== sourceGen) return;
       applyGrid(nextGrid, null);
     } catch (err) {
@@ -341,18 +423,21 @@ export function mountKnitCloth(
     renderOnce();
   }
 
-  // Event listeners
+  // Multi-touch + mouse pointer listeners
   const onPointerDown = (e: PointerEvent) => {
     if (!interactive) return;
-    activePointerId = e.pointerId;
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
       // Synthetic pointer events in tests may not support capture
     }
-    const wantPan = zoomable && zoom > 1 && (dragMode === "pan" || e.shiftKey || e.button === 1);
+    const wantPan =
+      zoomable &&
+      zoom > 1 &&
+      downPointers.size === 0 &&
+      (dragMode === "pan" || e.shiftKey || e.button === 1);
     if (wantPan) {
-      panning = true;
+      panPointerId = e.pointerId;
       panStartX = e.clientX;
       panStartY = e.clientY;
       panOriginX = panX;
@@ -363,13 +448,14 @@ export function mountKnitCloth(
     if (e.button > 0) return;
     const pt = worldXY(e.clientX, e.clientY);
     canvas.classList.add("knit-grabbing");
-    pointer = { x: pt.x, y: pt.y, vx: 0, vy: 0, down: true };
-    cloth.beginGrab(pt.x, pt.y);
+    hoverPointer = null;
+    downPointers.set(e.pointerId, { id: e.pointerId, x: pt.x, y: pt.y, vx: 0, vy: 0, down: true });
+    cloth.beginGrab(pt.x, pt.y, e.pointerId);
   };
 
   const onPointerMove = (e: PointerEvent) => {
     if (!interactive) return;
-    if (panning && activePointerId === e.pointerId) {
+    if (panPointerId === e.pointerId) {
       const rect = canvas.getBoundingClientRect();
       panX = panOriginX - (e.clientX - panStartX) / (Math.max(1, rect.width) * zoom);
       panY = panOriginY + (e.clientY - panStartY) / (Math.max(1, rect.height) * zoom);
@@ -379,36 +465,46 @@ export function mountKnitCloth(
       return;
     }
     const pt = worldXY(e.clientX, e.clientY);
-    const prevX = pointer ? pointer.x : pt.x;
-    const prevY = pointer ? pointer.y : pt.y;
-    const isDown = activePointerId === e.pointerId && !panning;
-    pointer = {
-      x: pt.x,
-      y: pt.y,
-      vx: isDown ? 0 : Math.max(-0.18, Math.min(0.18, pt.x - prevX)),
-      vy: isDown ? 0 : Math.max(-0.18, Math.min(0.18, pt.y - prevY)),
-      down: isDown,
-    };
+    const active = downPointers.get(e.pointerId);
+    if (active) {
+      active.x = pt.x;
+      active.y = pt.y;
+      active.vx = 0;
+      active.vy = 0;
+    } else if (downPointers.size === 0) {
+      const prevX = hoverPointer ? hoverPointer.x : pt.x;
+      const prevY = hoverPointer ? hoverPointer.y : pt.y;
+      hoverPointer = {
+        id: e.pointerId,
+        x: pt.x,
+        y: pt.y,
+        vx: Math.max(-0.18, Math.min(0.18, pt.x - prevX)),
+        vy: Math.max(-0.18, Math.min(0.18, pt.y - prevY)),
+        down: false,
+      };
+    }
     targetLightX = pt.x * 0.65;
     targetLightY = -pt.y * 0.65;
   };
 
   const endPointer = (e: PointerEvent) => {
-    if (activePointerId !== e.pointerId) return;
-    activePointerId = null;
-    panning = false;
-    canvas.classList.remove("knit-grabbing");
-    cloth.endGrab();
-    if (pointer) {
-      pointer.down = false;
-      pointer.vx = 0;
-      pointer.vy = 0;
+    if (panPointerId === e.pointerId) {
+      panPointerId = null;
+      canvas.classList.remove("knit-grabbing");
+      return;
+    }
+    if (!downPointers.has(e.pointerId)) return;
+    downPointers.delete(e.pointerId);
+    cloth.endGrab(e.pointerId);
+    if (downPointers.size === 0) {
+      canvas.classList.remove("knit-grabbing");
+      hoverPointer = null;
     }
   };
 
   const onPointerLeave = () => {
-    if (activePointerId !== null) return;
-    pointer = null;
+    if (downPointers.size > 0 || panPointerId !== null) return;
+    hoverPointer = null;
     targetLightX = 0;
     targetLightY = 0;
   };
@@ -478,8 +574,7 @@ export function mountKnitCloth(
     themeObserver.observe(document.documentElement, { attributeFilter: ["data-theme"] });
   }
 
-  // Initial upload & start
-  renderer.uploadPattern(grid.data);
+  renderer?.uploadPattern(grid.data);
   syncFramingAndBounds();
   renderOnce();
   if (options.source) {
@@ -503,13 +598,26 @@ export function mountKnitCloth(
       renderPinDots();
       renderOnce();
     },
+    unpinAll() {
+      cloth.unpinAll();
+      renderPinDots();
+      options.onPinToggle?.(cloth.getPinMarkers());
+      renderOnce();
+    },
     setWind(preset) {
       windPreset = preset;
       cloth.setWindPreset(preset);
     },
+    setGravity(gx, gy, gz = 0) {
+      cloth.setGravityDirection(gx, gy, gz);
+    },
     setTheme(nextTheme) {
       theme = nextTheme;
       dark = resolveDark(nextTheme);
+      renderOnce();
+    },
+    setShadow(enabled) {
+      shadow = enabled;
       renderOnce();
     },
     setDragMode(mode) {
@@ -560,7 +668,7 @@ export function mountKnitCloth(
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
       if (pinContainer) pinContainer.innerHTML = "";
-      renderer.destroy();
+      renderer?.destroy();
     },
   };
 }

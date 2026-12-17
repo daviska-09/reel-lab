@@ -1,8 +1,20 @@
 // Drop-in <knit-cloth> Custom Element (works in plain HTML, Astro, React, Vue, Svelte).
 
 import type { FabricStyle, PinPreset, WindPreset } from "./cloth";
-import { type KnitClothController, mountKnitCloth, type ThemeMode } from "./mount";
-import type { FiletAlphaMode, StitchSource, StitchSourceOptions } from "./source";
+import {
+  type KnitClothController,
+  type KnitFrameStats,
+  mountKnitCloth,
+  type ThemeMode,
+} from "./mount";
+import {
+  type DitherMode,
+  type FiletAlphaMode,
+  type StitchSource,
+  type StitchSourceOptions,
+  YARN_PALETTES,
+  type YarnPaletteName,
+} from "./source";
 
 const SHADOW_STYLES = `
 :host {
@@ -66,6 +78,7 @@ const VALID_PINS = new Set<PinPreset>(["rod", "corners", "frame"]);
 const VALID_WINDS = new Set<WindPreset>(["calm", "breeze", "gale"]);
 const VALID_THEMES = new Set<ThemeMode>(["auto", "light", "dark"]);
 const VALID_FILET_MODES = new Set<FiletAlphaMode>(["alpha", "luma-light", "luma-dark", "none"]);
+const VALID_DITHERS = new Set<DitherMode>(["none", "ordered", "atkinson"]);
 
 const BaseHTMLElement =
   typeof HTMLElement !== "undefined" ? HTMLElement : (class {} as unknown as typeof HTMLElement);
@@ -77,8 +90,14 @@ export class KnitClothElement extends BaseHTMLElement {
     "pins",
     "wind",
     "theme",
+    "shadow",
     "cols",
     "rows",
+    "nx",
+    "ny",
+    "palette",
+    "dither",
+    "smoothing",
     "interactive",
     "zoomable",
     "show-pins",
@@ -90,6 +109,7 @@ export class KnitClothElement extends BaseHTMLElement {
   private canvasEl: HTMLCanvasElement | null = null;
   private pinLayerEl: HTMLDivElement | null = null;
   private customSource: StitchSource | null = null;
+  private statsCb: ((stats: KnitFrameStats) => void) | null = null;
 
   constructor() {
     super();
@@ -124,6 +144,11 @@ export class KnitClothElement extends BaseHTMLElement {
     }
   }
 
+  set onStats(fn: ((stats: KnitFrameStats) => void) | null) {
+    this.statsCb = fn;
+    if (this.controller) this.remount();
+  }
+
   connectedCallback() {
     this.remount();
   }
@@ -136,24 +161,52 @@ export class KnitClothElement extends BaseHTMLElement {
   attributeChangedCallback(name: string, oldValue: string | null, newValue: string | null) {
     if (oldValue === newValue || !this.controller) return;
     if (name === "fabric") {
-      const f = this.readFabric();
-      this.controller.setFabric(f);
+      this.controller.setFabric(this.readFabric());
     } else if (name === "pins") {
       this.controller.setPins(this.readPins());
     } else if (name === "wind") {
       this.controller.setWind(this.readWind());
     } else if (name === "theme") {
       this.controller.setTheme(this.readTheme());
-    } else if (name === "src" || name === "cols" || name === "rows" || name === "filet-mode" || name === "filet-threshold") {
+    } else if (name === "shadow") {
+      this.controller.setShadow(this.readBool("shadow", true));
+    } else if (
+      name === "src" ||
+      name === "cols" ||
+      name === "rows" ||
+      name === "palette" ||
+      name === "dither" ||
+      name === "smoothing" ||
+      name === "filet-mode" ||
+      name === "filet-threshold"
+    ) {
       const src = this.customSource ?? this.getAttribute("src");
       if (src) void this.controller.setSource(src, this.readSourceOptions());
-    } else if (name === "interactive" || name === "zoomable" || name === "show-pins") {
+    } else if (
+      name === "interactive" ||
+      name === "zoomable" ||
+      name === "show-pins" ||
+      name === "nx" ||
+      name === "ny"
+    ) {
       this.remount();
     }
   }
 
   gust() {
     this.controller?.gust();
+  }
+
+  unpinAll() {
+    this.controller?.unpinAll();
+  }
+
+  setGravity(gx: number, gy: number, gz = 0) {
+    this.controller?.setGravity(gx, gy, gz);
+  }
+
+  setZoom(zoom: number) {
+    this.controller?.setZoom(zoom);
   }
 
   reset() {
@@ -199,11 +252,16 @@ export class KnitClothElement extends BaseHTMLElement {
     const rowsRaw = this.getAttribute("rows");
     const threshRaw = this.getAttribute("filet-threshold");
     const modeRaw = this.getAttribute("filet-mode") as FiletAlphaMode | null;
+    const palRaw = this.getAttribute("palette") as YarnPaletteName | null;
+    const ditherRaw = this.getAttribute("dither") as DitherMode | null;
     return {
       cols: colsRaw ? Number(colsRaw) : undefined,
       rows: rowsRaw ? Number(rowsRaw) : undefined,
       filetMode: modeRaw && VALID_FILET_MODES.has(modeRaw) ? modeRaw : undefined,
       filetThreshold: threshRaw ? Number(threshRaw) : undefined,
+      palette: palRaw && palRaw in YARN_PALETTES ? palRaw : null,
+      dither: ditherRaw && VALID_DITHERS.has(ditherRaw) ? ditherRaw : "none",
+      smoothing: this.readBool("smoothing", true),
     };
   }
 
@@ -214,17 +272,22 @@ export class KnitClothElement extends BaseHTMLElement {
 
     const showPins = this.readBool("show-pins", false);
     const src = this.customSource ?? this.getAttribute("src") ?? undefined;
+    const nxRaw = this.getAttribute("nx");
+    const nyRaw = this.getAttribute("ny");
 
     this.controller = mountKnitCloth(this.canvasEl, {
       source: src,
       sourceOptions: this.readSourceOptions(),
+      mesh: nxRaw || nyRaw ? { nx: nxRaw ? Number(nxRaw) : undefined, ny: nyRaw ? Number(nyRaw) : undefined } : undefined,
       fabric: this.readFabric(),
       pins: this.readPins(),
       wind: this.readWind(),
       theme: this.readTheme(),
+      shadow: this.readBool("shadow", true),
       interactive: this.readBool("interactive", true),
       zoomable: this.readBool("zoomable", false),
       pinContainer: showPins ? this.pinLayerEl : null,
+      onStats: this.statsCb ?? undefined,
       onLoad: (grid) => {
         this.dispatchEvent(new CustomEvent("knit-load", { detail: { cols: grid.cols, rows: grid.rows } }));
       },
