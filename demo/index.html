@@ -302,6 +302,7 @@
         <div class="group" role="group" aria-label="Artwork">
           <select id="artSelect" aria-label="Sample artwork">
             <option value="crest">Millefleurs Crest</option>
+            <option value="tricolour">Irish Tricolour</option>
             <option value="fairisle">Nordic Fair Isle</option>
             <option value="botanical">Botanical Lace</option>
             <option value="wave">Animated Weave</option>
@@ -596,8 +597,30 @@
         },
       };
 
+      function makeTricolourCanvas() {
+        const c = document.createElement("canvas");
+        c.width = 180;
+        c.height = 90;
+        const g = c.getContext("2d");
+        // Official 2:1 Irish Tricolour: emerald green (#169B62), natural Aran white, saffron orange (#FF883E)
+        g.fillStyle = "#169B62";
+        g.fillRect(0, 0, 60, 90);
+        g.fillStyle = "#107A4C";
+        g.fillRect(0, 0, 3, 90);
+        g.fillStyle = "#F6F2EA";
+        g.fillRect(60, 0, 60, 90);
+        g.fillStyle = "#FF883E";
+        g.fillRect(120, 0, 60, 90);
+        // Subtle woven top/bottom selvedge hems
+        g.fillStyle = "rgb(0 0 0 / 0.08)";
+        g.fillRect(0, 0, 180, 2);
+        g.fillRect(0, 88, 180, 2);
+        return c;
+      }
+
       const presets = {
         crest: makeCrestCanvas(),
+        tricolour: makeTricolourCanvas(),
         fairisle: makeFairIsleCanvas(),
         botanical: makeBotanicalCanvas(),
         wave: animatedWaveSource,
@@ -614,6 +637,11 @@
         el.removeAttribute("src");
         el.source = presets[key] ?? presets.crest;
         if (key === "botanical" && el.getAttribute("fabric") === "knit") setFabric("filet");
+        if (key === "tricolour" && el.getAttribute("wind") === "calm") {
+          windIdx = 1;
+          el.setAttribute("wind", "breeze");
+          windBtn.textContent = "Breeze";
+        }
         refreshSnippet();
       }
 
