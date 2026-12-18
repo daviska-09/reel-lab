@@ -6,8 +6,23 @@
 </p>
 
 <p align="center">
+  <a href="https://jackoregankenny.github.io/knit-cloth/"><img src="https://img.shields.io/badge/Live_Playground-Try_in_Browser-169B62?style=for-the-badge" alt="Live Playground"></a>
+  <a href="https://jackoregankenny.com/toys/knit-cloth/"><img src="https://img.shields.io/badge/Website-Full_Gallery-1c1b17?style=for-the-badge" alt="Website Showcase"></a>
+  <a href="https://github.com/jackoregankenny/knit-cloth/blob/main/docs/getting-started.md"><img src="https://img.shields.io/badge/Docs-Read_Guide-982a20?style=for-the-badge" alt="Documentation"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/jackoregankenny/knit-cloth/actions/workflows/ci.yml"><img src="https://github.com/jackoregankenny/knit-cloth/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/physics-7.9%20KB%20gzip-2c5e3b?style=flat-square" alt="Physics 7.9 KB gzip">
+  <img src="https://img.shields.io/badge/full%20bundle-28.5%20KB%20gzip-3a5678?style=flat-square" alt="Full bundle 28.5 KB gzip">
+  <img src="https://img.shields.io/badge/dependencies-0-1c1b17?style=flat-square" alt="Zero dependencies">
+  <img src="https://img.shields.io/badge/solver-~1.0%20ms%2Fframe-8f641c?style=flat-square" alt="1.0 ms per frame">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/licence-MIT-6b675d?style=flat-square" alt="MIT Licence"></a>
+</p>
+
+<p align="center">
   <strong><a href="https://jackoregankenny.github.io/knit-cloth/">Live Playground</a></strong> ·
-  <a href="https://jackoregankenny.com/demo/knit/">Full Gallery</a> ·
+  <a href="https://jackoregankenny.com/toys/knit-cloth/">Website Showcase</a> ·
   <a href="docs/getting-started.md">Getting Started</a> ·
   <a href="docs/api.md">API Reference</a> ·
   <a href="docs/physics-and-shaders.md">Physics &amp; Shaders</a> ·
@@ -20,7 +35,7 @@
 
 Turn any PNG, JPG, SVG, `<canvas>`, `<video>`, or live procedural pattern into an interactive hanging **Stockinette Wool Knit**, **Counted Cross-Stitch on Aida Linen**, **Gobelins Tapestry Weave**, or **Open-Net Filet Lace**. Grab and fold it in 3D, stretch it with two fingers on touchscreens, click brass pins to release corners, drop the whole sheet onto the floor and pick it back up by a corner, or scroll in to 12× macro yarn twist.
 
-[Open the **Live Playground**](https://jackoregankenny.github.io/knit-cloth/) (drop any image to knit it in 3D) or browse the [14-tapestry **Full Gallery**](https://jackoregankenny.com/demo/knit/).
+[Open the **Live Playground**](https://jackoregankenny.github.io/knit-cloth/) (drop any image to knit it in 3D) or browse the [15-piece **Website Showcase**](https://jackoregankenny.com/toys/knit-cloth/).
 
 ---
 
