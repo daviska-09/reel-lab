@@ -4,164 +4,302 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>knit-cloth — 3D WebGL Cloth Physics &amp; Procedural Textile Shaders</title>
+    <meta
+      name="description"
+      content="Zero-dependency 3D WebGL cloth physics and procedural knit, cross-stitch, Gobelins tapestry weave, and 1913 filet lace shaders with a drop-in <knit-cloth> Web Component."
+    />
     <style>
       :root {
-        --bg: #111110;
-        --surface: #181715;
-        --surface-hover: #24211c;
-        --border: #2c2823;
-        --border-strong: #5c5244;
-        --text: #efeae0;
-        --muted: #9b9387;
-        --accent: #d4aa52;
+        --bg: #11100f;
+        --bg-radial: radial-gradient(ellipse 75% 65% at 50% 42%, #1d1b18 0%, #11100f 72%);
+        --dock-bg: rgb(22 20 18 / 0.86);
+        --surface: rgb(32 29 25 / 0.78);
+        --surface-hover: rgb(46 41 35 / 0.92);
+        --surface-active: #efe8da;
+        --text-active: #151311;
+        --border: rgb(255 245 225 / 0.09);
+        --border-strong: rgb(255 245 225 / 0.22);
+        --text: #f0ebe1;
+        --muted: #9c9385;
+        --accent: #d8ae58;
+        --shadow: 0 18px 50px rgb(0 0 0 / 0.55);
       }
       html[data-theme="light"] {
-        --bg: #f3eee4;
-        --surface: #ebe4d6;
-        --surface-hover: #e1d7c4;
-        --border: #d5cbb8;
-        --border-strong: #9f927a;
-        --text: #1c1a17;
-        --muted: #655e53;
-        --accent: #8f651d;
+        --bg: #f4efe6;
+        --bg-radial: radial-gradient(ellipse 75% 65% at 50% 42%, #faf7f1 0%, #ede6d8 78%);
+        --dock-bg: rgb(250 246 239 / 0.88);
+        --surface: rgb(235 228 214 / 0.75);
+        --surface-hover: rgb(224 215 198 / 0.95);
+        --surface-active: #1c1916;
+        --text-active: #f7f3eb;
+        --border: rgb(40 32 20 / 0.11);
+        --border-strong: rgb(40 32 20 / 0.28);
+        --text: #1c1916;
+        --muted: #696054;
+        --accent: #8f641c;
+        --shadow: 0 14px 40px rgb(42 32 18 / 0.14);
       }
+
       * { box-sizing: border-box; }
-      body {
+      html, body {
         margin: 0;
-        min-height: 100dvh;
+        height: 100%;
         background: var(--bg);
         color: var(--text);
-        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-        display: grid;
-        grid-template-rows: auto 1fr auto;
-        transition: background-color 180ms ease, color 180ms ease;
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      header {
-        padding: 0.75rem 1.25rem;
-        border-bottom: 1px solid var(--border);
+
+      body {
+        background: var(--bg-radial);
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        min-height: 100dvh;
+        transition: background 220ms ease, color 220ms ease;
+      }
+
+      /* Editorial museum top bar */
+      .topbar {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 0.65rem 1.15rem;
+        gap: 0.65rem 1.25rem;
+        padding: 0.85rem 1.5rem;
+        border-bottom: 1px solid var(--border);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
       }
+
       .brand {
         display: flex;
         align-items: baseline;
-        gap: 0.7rem;
+        gap: 0.85rem;
       }
-      h1 {
+
+      .brand h1 {
         margin: 0;
-        font-size: 1rem;
-        font-weight: 600;
+        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+        font-size: 1.32rem;
+        font-weight: 400;
         letter-spacing: -0.02em;
       }
-      .stats {
+
+      .brand-tag {
         font: 400 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
         color: var(--muted);
+        padding: 0.24rem 0.5rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
       }
-      .controls {
+
+      .topbar-right {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.35rem 0.45rem;
+        gap: 0.5rem 0.85rem;
+        font: 400 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
       }
+
+      .stats {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .nav-link {
+        color: var(--muted);
+        text-decoration: none;
+        transition: color 140ms ease;
+      }
+      .nav-link:hover { color: var(--text); }
+
+      /* Center gallery stage */
+      main {
+        position: relative;
+        display: grid;
+        place-items: center;
+        min-height: 0;
+        padding: 0.5rem 1.25rem 0.75rem;
+        overflow: hidden;
+      }
+
+      knit-cloth {
+        width: min(96vw, 1180px);
+        height: min(72dvh, 660px);
+        aspect-ratio: auto;
+      }
+
+      .stage-hint {
+        position: absolute;
+        bottom: 0.55rem;
+        left: 50%;
+        transform: translateX(-50%);
+        font: 400 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--muted);
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        pointer-events: none;
+        opacity: 0.78;
+      }
+
+      /* Floating studio dock */
+      .dock-wrap {
+        padding: 0 1rem 1rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.55rem;
+      }
+
+      .dock {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0.28rem 0.34rem;
+        padding: 0.44rem 0.58rem;
+        border-radius: 13px;
+        background: var(--dock-bg);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        max-width: min(98vw, 1320px);
+      }
+
       .group {
         display: inline-flex;
         align-items: center;
-        gap: 0.22rem;
-        padding-right: 0.45rem;
+        gap: 0.16rem;
+        padding-right: 0.34rem;
         border-right: 1px solid var(--border);
       }
       .group:last-child {
         padding-right: 0;
         border-right: 0;
       }
+
       button, select, label.btn {
-        font: 500 0.74rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        padding: 0.4rem 0.58rem;
-        border-radius: 6px;
-        border: 1px solid var(--border);
+        font: 500 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        padding: 0.4rem 0.5rem;
+        border-radius: 7px;
+        border: 1px solid transparent;
         background: var(--surface);
         color: var(--muted);
         cursor: pointer;
-        transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+        transition:
+          color 130ms ease,
+          background-color 130ms ease,
+          border-color 130ms ease,
+          transform 100ms ease;
       }
+
       select {
-        padding-right: 0.45rem;
         color: var(--text);
+        border-color: var(--border);
       }
-      button:hover, select:hover, label.btn:hover, button[aria-pressed="true"] {
+
+      button:hover, select:hover, label.btn:hover {
         color: var(--text);
-        border-color: var(--border-strong);
         background: var(--surface-hover);
+        border-color: var(--border-strong);
       }
-      main {
-        position: relative;
-        display: grid;
-        place-items: center;
-        min-height: 0;
-        padding: 0.5rem 1rem;
-        overflow: hidden;
+
+      button[aria-pressed="true"] {
+        background: var(--surface-active);
+        color: var(--text-active);
+        border-color: transparent;
       }
-      knit-cloth {
-        width: min(96vw, 1120px);
-        height: min(76dvh, 680px);
-        aspect-ratio: auto;
-      }
-      .subbar {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.6rem 1.2rem;
-        padding: 0.65rem 1.25rem;
-        border-top: 1px solid var(--border);
-        font: 400 0.74rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: var(--muted);
-      }
-      .subbar-left, .subbar-right {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.45rem 0.75rem;
-      }
-      .subbar a {
+
+      .zoom-val {
+        min-width: 2.5rem;
+        text-align: center;
+        font: 500 0.73rem/1 ui-monospace, monospace;
         color: var(--text);
-        text-decoration: underline;
-        text-underline-offset: 2px;
+        font-variant-numeric: tabular-nums;
       }
+
+      /* Live embed snippet bar */
+      .snippet-bar {
+        display: none;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.5rem 0.8rem;
+        border-radius: 10px;
+        background: var(--dock-bg);
+        border: 1px solid var(--border);
+        box-shadow: var(--shadow);
+        max-width: min(96vw, 960px);
+      }
+      .snippet-bar.open { display: flex; }
+
+      .snippet-bar code {
+        font: 400 0.73rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--text);
+        overflow-x: auto;
+        white-space: nowrap;
+      }
+
       .drop-overlay {
         position: fixed;
         inset: 0;
         display: none;
         place-items: center;
-        background: rgb(14 13 11 / 0.84);
+        background: rgb(14 12 10 / 0.86);
         border: 2px dashed var(--accent);
-        color: #f3eee4;
-        font: 500 1.05rem/1.4 ui-monospace, monospace;
+        color: #f4efe6;
+        font: 400 1.25rem/1.4 Georgia, serif;
+        letter-spacing: -0.01em;
         pointer-events: none;
-        z-index: 20;
+        z-index: 30;
       }
       body.dragging .drop-overlay { display: grid; }
       input[type="file"] { display: none; }
-      .zoom-val {
-        min-width: 2.6rem;
-        text-align: center;
-        font: 500 0.74rem/1 ui-monospace, monospace;
-        color: var(--text);
+
+      @media (max-width: 720px) {
+        .topbar { padding: 0.7rem 1rem; }
+        .stage-hint { display: none; }
+        .group { border-right: 0; padding-right: 0; }
       }
     </style>
   </head>
   <body>
-    <header>
+    <header class="topbar">
       <div class="brand">
         <h1>knit-cloth</h1>
-        <span class="stats" id="statsReadout">WebGL · 32×20 mesh</span>
+        <span class="brand-tag">0 deps · ~28 KB gzip · WebGL</span>
+      </div>
+      <div class="topbar-right">
+        <span class="stats" id="statsReadout">60 fps · 32×20 mesh</span>
+        <button type="button" id="themeBtn" title="Toggle dark/light gallery wall">Light wall</button>
+        <a class="nav-link" href="https://jackoregankenny.com/demo/knit/" target="_blank" rel="noreferrer">Gallery</a>
+        <a class="nav-link" href="https://github.com/jackoregankenny/knit-cloth#readme" target="_blank" rel="noreferrer">Docs</a>
+        <a class="nav-link" href="https://github.com/jackoregankenny/knit-cloth" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </div>
+    </header>
+
+    <main>
+      <knit-cloth
+        id="cloth"
+        fabric="knit"
+        pins="rod"
+        wind="calm"
+        theme="dark"
+        dither="atkinson"
+        show-pins
+        zoomable
+      ></knit-cloth>
+      <span class="stage-hint">Drag cloth to fold · Two-finger stretch on touch · Click brass pins · Scroll to 12× macro · Drop any image</span>
+    </main>
+
+    <div class="dock-wrap">
+      <div class="snippet-bar" id="snippetBar">
+        <code id="snippetCode"></code>
+        <button type="button" id="copyNowBtn">Copy</button>
       </div>
 
-      <div class="controls">
-        <div class="group" role="group" aria-label="Artwork preset">
+      <div class="dock" role="toolbar" aria-label="Textile physics controls">
+        <div class="group" role="group" aria-label="Artwork">
           <select id="artSelect" aria-label="Sample artwork">
             <option value="crest">Millefleurs Crest</option>
             <option value="fairisle">Nordic Fair Isle</option>
@@ -183,7 +321,7 @@
 
         <div class="group" role="group" aria-label="Palette and dithering">
           <select id="paletteSelect" aria-label="Yarn palette">
-            <option value="">Original colours</option>
+            <option value="">Original yarn</option>
             <option value="medieval">Medieval dye</option>
             <option value="nordic">Nordic wool</option>
             <option value="redwork">1913 Redwork</option>
@@ -194,7 +332,7 @@
           <select id="ditherSelect" aria-label="Yarn dithering">
             <option value="atkinson">Atkinson</option>
             <option value="ordered">Bayer 4×4</option>
-            <option value="none">No dither</option>
+            <option value="none">Flat</option>
           </select>
         </div>
 
@@ -202,12 +340,12 @@
           <button type="button" data-pins="rod" aria-pressed="true">Rod</button>
           <button type="button" data-pins="corners" aria-pressed="false">2 Pins</button>
           <button type="button" data-pins="frame" aria-pressed="false">4 Pins</button>
-          <button type="button" id="dropBtn" title="Unpin all — then grab a corner off the floor">Drop</button>
+          <button type="button" id="dropBtn" title="Release all pins onto the floor, then grab a corner to lift it back up">Drop</button>
         </div>
 
         <div class="group" role="group" aria-label="Wind">
           <button type="button" id="windBtn">Calm</button>
-          <button type="button" id="gustBtn" title="Sweep a wind gust across the cloth (G)">Gust</button>
+          <button type="button" id="gustBtn" title="Send a wind gust across the cloth (G)">Gust</button>
         </div>
 
         <div class="group" role="group" aria-label="Zoom">
@@ -217,37 +355,13 @@
         </div>
 
         <div class="group">
-          <button type="button" id="themeBtn" title="Toggle dark/light gallery wall">Light</button>
-          <button type="button" id="resetBtn" title="Reset cloth and zoom (0)">Reset</button>
-          <button type="button" id="copyBtn" title="Copy <knit-cloth> HTML snippet">Copy HTML</button>
+          <button type="button" id="resetBtn" title="Reset cloth & zoom (0)">Reset</button>
+          <button type="button" id="codeBtn" aria-pressed="false" title="Show live <knit-cloth> HTML snippet">&lt;/&gt;</button>
         </div>
       </div>
-    </header>
+    </div>
 
-    <main>
-      <knit-cloth
-        id="cloth"
-        fabric="knit"
-        pins="rod"
-        wind="calm"
-        theme="dark"
-        dither="atkinson"
-        show-pins
-        zoomable
-      ></knit-cloth>
-    </main>
-
-    <footer class="subbar">
-      <div class="subbar-left">
-        <span>Drag to lift &amp; fold · Two-finger stretch on touch · Click brass pins · Drop to floor &amp; pick up · Scroll to 12× macro · Drop any image</span>
-      </div>
-      <div class="subbar-right">
-        <a href="https://github.com/jackoregankenny/knit-cloth" target="_blank" rel="noreferrer">GitHub</a>
-        <a href="https://jackoregankenny.com/demo/knit/" target="_blank" rel="noreferrer">Full Gallery</a>
-      </div>
-    </footer>
-
-    <div class="drop-overlay">Drop any PNG, JPG or SVG to knit it in 3D</div>
+    <div class="drop-overlay">Drop any PNG, JPG, or SVG to knit it in 3D</div>
 
     <script type="module">
       import "../dist/element.js";
@@ -267,14 +381,19 @@
       const zoomLabel = document.getElementById("zoomLabel");
       const themeBtn = document.getElementById("themeBtn");
       const resetBtn = document.getElementById("resetBtn");
-      const copyBtn = document.getElementById("copyBtn");
+      const codeBtn = document.getElementById("codeBtn");
+      const snippetBar = document.getElementById("snippetBar");
+      const snippetCode = document.getElementById("snippetCode");
+      const copyNowBtn = document.getElementById("copyNowBtn");
       const fileInput = document.getElementById("fileInput");
 
       let currentZoom = 1.0;
       let uploadedUrl = null;
 
       el.onStats = ({ fps, physicsMs }) => {
-        statsEl.textContent = `${fps} fps · ${physicsMs.toFixed(2)} ms physics`;
+        if (fps >= 15) {
+          statsEl.textContent = `${fps} fps · ${physicsMs.toFixed(2)} ms physics`;
+        }
       };
 
       el.addEventListener("knit-zoom", (e) => {
@@ -282,70 +401,103 @@
         zoomLabel.textContent = `${currentZoom.toFixed(1)}×`;
       });
 
+      function buildSnippet() {
+        const attrs = [
+          `src="/artwork.png"`,
+          `fabric="${el.getAttribute("fabric") || "knit"}"`,
+          `pins="${el.getAttribute("pins") || "rod"}"`,
+        ];
+        const w = el.getAttribute("wind") || "calm";
+        if (w !== "calm") attrs.push(`wind="${w}"`);
+        if (paletteSelect.value) {
+          attrs.push(`palette="${paletteSelect.value}"`);
+          if (ditherSelect.value !== "none") attrs.push(`dither="${ditherSelect.value}"`);
+        }
+        attrs.push("show-pins", "zoomable");
+        return `<knit-cloth ${attrs.join(" ")}></knit-cloth>`;
+      }
+
+      function refreshSnippet() {
+        snippetCode.textContent = buildSnippet();
+      }
+
       // --- 4 Built-in Procedural Studio Artworks ---
       function makeCrestCanvas() {
         const c = document.createElement("canvas");
-        c.width = 160;
-        c.height = 100;
+        c.width = 168;
+        c.height = 104;
         const g = c.getContext("2d");
         g.fillStyle = "#16241b";
-        g.fillRect(0, 0, 160, 100);
-        // Indigo twilight sky
-        g.fillStyle = "#1f324a";
-        g.fillRect(9, 9, 142, 34);
-        // Crescent moon & stars
-        g.fillStyle = "#e4c262";
+        g.fillRect(0, 0, 168, 104);
+        // Deep indigo sky with subtle horizon glow
+        const sky = g.createLinearGradient(0, 9, 0, 44);
+        sky.addColorStop(0, "#18283d");
+        sky.addColorStop(1, "#2a4360");
+        g.fillStyle = sky;
+        g.fillRect(9, 9, 150, 36);
+        // Crescent moon & embroidered stars
+        g.fillStyle = "#e8c868";
         g.beginPath(); g.arc(28, 22, 7.5, 0, Math.PI * 2); g.fill();
-        g.fillStyle = "#1f324a";
+        g.fillStyle = "#1d3048";
         g.beginPath(); g.arc(31.5, 20, 6.2, 0, Math.PI * 2); g.fill();
-        g.fillStyle = "#f2e5b8";
-        for (const [sx, sy] of [[54,16],[72,13],[104,17],[126,14],[138,24],[44,28],[118,29]]) {
+        g.fillStyle = "#f4e8be";
+        for (const [sx, sy] of [[52,16],[70,13],[106,16],[132,14],[146,24],[42,29],[122,28]]) {
           g.fillRect(sx, sy, 2, 2);
         }
-        // Distant hilltop keep
-        g.fillStyle = "#7a766d";
-        g.fillRect(114, 24, 22, 19);
-        g.fillRect(111, 20, 7, 23);
-        g.fillRect(132, 21, 7, 22);
-        g.fillStyle = "#9d2f24";
-        g.beginPath(); g.moveTo(110, 20); g.lineTo(114.5, 13); g.lineTo(119, 20); g.fill();
-        g.beginPath(); g.moveTo(131, 21); g.lineTo(135.5, 14); g.lineTo(140, 21); g.fill();
-        // Rolling woodland meadow
-        g.fillStyle = "#2b4628";
+        // Distant hilltop stone keep with crimson pennants
+        g.fillStyle = "#878277";
+        g.fillRect(118, 24, 24, 20);
+        g.fillRect(114, 19, 8, 25);
+        g.fillRect(138, 20, 8, 24);
+        g.fillStyle = "#1c1f24";
+        g.fillRect(128, 34, 4, 8);
+        g.fillStyle = "#a33025";
+        g.beginPath(); g.moveTo(113, 19); g.lineTo(118, 12); g.lineTo(123, 19); g.fill();
+        g.beginPath(); g.moveTo(137, 20); g.lineTo(142, 13); g.lineTo(147, 20); g.fill();
+        // Layered woodland hills
+        g.fillStyle = "#243d23";
         g.beginPath();
-        g.moveTo(9, 46); g.quadraticCurveTo(80, 34, 151, 46);
-        g.lineTo(151, 91); g.lineTo(9, 91); g.closePath(); g.fill();
-        g.fillStyle = "#3f6537";
+        g.moveTo(9, 46); g.quadraticCurveTo(84, 34, 159, 46);
+        g.lineTo(159, 95); g.lineTo(9, 95); g.closePath(); g.fill();
+        g.fillStyle = "#3a6034";
         g.beginPath();
-        g.moveTo(9, 68); g.quadraticCurveTo(80, 56, 151, 68);
-        g.lineTo(151, 91); g.lineTo(9, 91); g.closePath(); g.fill();
+        g.moveTo(9, 70); g.quadraticCurveTo(84, 58, 159, 70);
+        g.lineTo(159, 95); g.lineTo(9, 95); g.closePath(); g.fill();
+        // Shimmering brook
+        g.fillStyle = "#5a7c96";
+        g.fillRect(20, 81, 46, 4);
+        g.fillStyle = "#8db0c8";
+        g.fillRect(28, 82, 24, 2);
         // Millefleurs blossoms
         const blooms = [
-          [22,56,"#e6dfd0"],[34,64,"#c9493b"],[45,54,"#e0ba58"],[27,76,"#799cb8"],
-          [42,80,"#e6dfd0"],[114,56,"#e0ba58"],[128,62,"#c9493b"],[138,54,"#e6dfd0"],
-          [120,76,"#799cb8"],[136,79,"#e0ba58"],[62,82,"#c9493b"],[98,81,"#e6dfd0"]
+          [22,56,"#ede6d6"],[34,64,"#c9493b"],[46,54,"#e4be5c"],[27,74,"#80a4c0"],
+          [44,76,"#ede6d6"],[118,56,"#e4be5c"],[132,62,"#c9493b"],[144,54,"#ede6d6"],
+          [124,78,"#80a4c0"],[142,81,"#e4be5c"],[64,84,"#c9493b"],[102,83,"#ede6d6"],
+          [18,67,"#e4be5c"],[149,68,"#c9493b"]
         ];
         for (const [bx, by, col] of blooms) {
           g.fillStyle = col;
           g.fillRect(bx - 1, by, 3, 1);
           g.fillRect(bx, by - 1, 1, 3);
         }
-        // Central heraldic lozenge & gilded oak-leaf crown
-        g.fillStyle = "#ede3cc";
+        // Central heraldic lozenge & gilded fleur crest
+        g.fillStyle = "#efe5ce";
         g.beginPath();
-        g.moveTo(80, 20); g.lineTo(106, 50); g.lineTo(80, 80); g.lineTo(54, 50); g.closePath(); g.fill();
+        g.moveTo(84, 20); g.lineTo(112, 52); g.lineTo(84, 84); g.lineTo(56, 52); g.closePath(); g.fill();
         g.fillStyle = "#982a20";
         g.beginPath();
-        g.moveTo(80, 28); g.lineTo(98, 50); g.lineTo(80, 72); g.lineTo(62, 50); g.closePath(); g.fill();
-        g.fillStyle = "#e0ba58";
+        g.moveTo(84, 28); g.lineTo(103, 52); g.lineTo(84, 76); g.lineTo(65, 52); g.closePath(); g.fill();
+        g.fillStyle = "#e4be5c";
         g.beginPath();
-        g.moveTo(80, 38); g.lineTo(89, 50); g.lineTo(80, 62); g.lineTo(71, 50); g.closePath(); g.fill();
-        // Woven geometric border
-        g.strokeStyle = "#982a20"; g.lineWidth = 6; g.strokeRect(4, 4, 152, 92);
-        g.strokeStyle = "#d9b359"; g.lineWidth = 1.5; g.strokeRect(8.5, 8.5, 143, 83);
-        g.fillStyle = "#efe5ce";
-        for (let x = 8; x <= 152; x += 8) { g.fillRect(x, 3, 2, 2); g.fillRect(x, 95, 2, 2); }
-        for (let y = 10; y <= 90; y += 8) { g.fillRect(3, y, 2, 2); g.fillRect(155, y, 2, 2); }
+        g.moveTo(84, 38); g.lineTo(94, 52); g.lineTo(84, 66); g.lineTo(74, 52); g.closePath(); g.fill();
+        g.fillStyle = "#1c2c40";
+        g.fillRect(82, 50, 4, 4);
+        // Woven tapestry border
+        g.strokeStyle = "#982a20"; g.lineWidth = 6; g.strokeRect(4, 4, 160, 96);
+        g.strokeStyle = "#dcb65c"; g.lineWidth = 1.5; g.strokeRect(8.5, 8.5, 151, 87);
+        g.fillStyle = "#f2e8d2";
+        for (let x = 8; x <= 160; x += 8) { g.fillRect(x, 3, 2, 2); g.fillRect(x, 99, 2, 2); }
+        for (let y = 10; y <= 94; y += 8) { g.fillRect(3, y, 2, 2); g.fillRect(163, y, 2, 2); }
         return c;
       }
 
@@ -354,33 +506,30 @@
         c.width = 144;
         c.height = 96;
         const g = c.getContext("2d");
-        g.fillStyle = "#192638";
+        g.fillStyle = "#182536";
         g.fillRect(0, 0, 144, 96);
-        // Horizontal Fair Isle bands
         const band = (y, h, col) => { g.fillStyle = col; g.fillRect(0, y, 144, h); };
-        band(6, 2, "#d8a657"); band(10, 10, "#9f392a"); band(22, 2, "#d8a657");
-        band(72, 2, "#d8a657"); band(76, 10, "#9f392a"); band(88, 2, "#d8a657");
-        // Zigzag diamonds in red bands
+        band(5, 2, "#dca959"); band(9, 11, "#9f392a"); band(22, 2, "#dca959");
+        band(72, 2, "#dca959"); band(76, 11, "#9f392a"); band(89, 2, "#dca959");
         g.fillStyle = "#f0e7d4";
         for (let x = 0; x < 144; x += 12) {
-          for (const cy of [15, 81]) {
+          for (const cy of [14.5, 81.5]) {
             g.beginPath();
             g.moveTo(x + 6, cy - 4); g.lineTo(x + 10, cy); g.lineTo(x + 6, cy + 4); g.lineTo(x + 2, cy);
             g.closePath(); g.fill();
           }
         }
-        // Three 8-point Nordic Selburose stars across the centre
-        for (const cx of [30, 72, 114]) {
+        for (const cx of [28, 72, 116]) {
           const cy = 48;
           g.strokeStyle = "#f0e7d4";
           g.lineWidth = 3;
           g.beginPath();
-          g.moveTo(cx - 17, cy); g.lineTo(cx + 17, cy);
-          g.moveTo(cx, cy - 17); g.lineTo(cx, cy + 17);
-          g.moveTo(cx - 12, cy - 12); g.lineTo(cx + 12, cy + 12);
-          g.moveTo(cx + 12, cy - 12); g.lineTo(cx - 12, cy + 12);
+          g.moveTo(cx - 18, cy); g.lineTo(cx + 18, cy);
+          g.moveTo(cx, cy - 18); g.lineTo(cx, cy + 18);
+          g.moveTo(cx - 13, cy - 13); g.lineTo(cx + 13, cy + 13);
+          g.moveTo(cx + 13, cy - 13); g.lineTo(cx - 13, cy + 13);
           g.stroke();
-          g.fillStyle = "#d8a657";
+          g.fillStyle = "#dca959";
           g.beginPath(); g.arc(cx, cy, 4.5, 0, Math.PI * 2); g.fill();
           g.fillStyle = "#9f392a";
           g.fillRect(cx - 1.5, cy - 1.5, 3, 3);
@@ -394,27 +543,24 @@
         c.height = 112;
         const g = c.getContext("2d");
         g.clearRect(0, 0, 112, 112);
-        // Transparent background -> automatic open Filet Lace net & crisp Cross-Stitch motif!
         g.strokeStyle = "#7c1215";
         g.lineWidth = 3;
         g.strokeRect(5, 5, 102, 102);
         g.lineWidth = 1.5;
         g.strokeRect(10, 10, 92, 92);
-        // Central stylized medieval rose & symmetrical leaves
         g.fillStyle = "#7c1215";
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI) / 4;
-          const px = 56 + Math.cos(a) * 20;
-          const py = 56 + Math.sin(a) * 20;
-          g.beginPath(); g.arc(px, py, 10, 0, Math.PI * 2); g.fill();
+          const px = 56 + Math.cos(a) * 21;
+          const py = 56 + Math.sin(a) * 21;
+          g.beginPath(); g.arc(px, py, 10.5, 0, Math.PI * 2); g.fill();
         }
         g.globalCompositeOperation = "destination-out";
-        g.beginPath(); g.arc(56, 56, 10, 0, Math.PI * 2); g.fill();
+        g.beginPath(); g.arc(56, 56, 11, 0, Math.PI * 2); g.fill();
         g.globalCompositeOperation = "source-over";
-        g.beginPath(); g.arc(56, 56, 6, 0, Math.PI * 2); g.fill();
-        // Corner trefoils
+        g.beginPath(); g.arc(56, 56, 6.5, 0, Math.PI * 2); g.fill();
         for (const [cx, cy] of [[22,22],[90,22],[22,90],[90,90]]) {
-          g.beginPath(); g.arc(cx, cy, 5, 0, Math.PI * 2); g.fill();
+          g.beginPath(); g.arc(cx, cy, 5.5, 0, Math.PI * 2); g.fill();
         }
         return c;
       }
@@ -433,9 +579,7 @@
               const u = (x / cols) * 2 - 1;
               const v = (y / rows) * 2 - 1;
               const r = Math.hypot(u, v);
-              const w =
-                Math.sin(r * 10 - tau) +
-                Math.cos((u * 4.5 + v * 3.0) + tau) * 0.65;
+              const w = Math.sin(r * 10 - tau) + Math.cos(u * 4.5 + v * 3.0 + tau) * 0.65;
               if (border) {
                 data[i] = 186; data[i + 1] = 144; data[i + 2] = 66; data[i + 3] = 255;
               } else if (w > 0.65) {
@@ -459,38 +603,39 @@
         wave: animatedWaveSource,
       };
 
+      function setFabric(style) {
+        el.setAttribute("fabric", style);
+        fabricBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fabric === style)));
+        refreshSnippet();
+      }
+
       function applyArtwork(key) {
         uploadedUrl = null;
         el.removeAttribute("src");
         el.source = presets[key] ?? presets.crest;
-        if (key === "botanical" && el.getAttribute("fabric") === "knit") {
-          setFabric("filet");
-        }
-      }
-
-      function setFabric(style) {
-        el.setAttribute("fabric", style);
-        fabricBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fabric === style)));
+        if (key === "botanical" && el.getAttribute("fabric") === "knit") setFabric("filet");
+        refreshSnippet();
       }
 
       artSelect.addEventListener("change", () => applyArtwork(artSelect.value));
       paletteSelect.addEventListener("change", () => {
         if (paletteSelect.value) el.setAttribute("palette", paletteSelect.value);
         else el.removeAttribute("palette");
+        refreshSnippet();
       });
       ditherSelect.addEventListener("change", () => {
         el.setAttribute("dither", ditherSelect.value);
+        refreshSnippet();
       });
 
-      fabricBtns.forEach((btn) => {
-        btn.addEventListener("click", () => setFabric(btn.dataset.fabric));
-      });
+      fabricBtns.forEach((btn) => btn.addEventListener("click", () => setFabric(btn.dataset.fabric)));
 
       pinBtns.forEach((btn) => {
         btn.addEventListener("click", () => {
           const preset = btn.dataset.pins;
           el.setAttribute("pins", preset);
           pinBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          refreshSnippet();
         });
       });
 
@@ -506,6 +651,7 @@
         const w = winds[windIdx];
         el.setAttribute("wind", w);
         windBtn.textContent = w[0].toUpperCase() + w.slice(1);
+        refreshSnippet();
       });
       gustBtn.addEventListener("click", () => el.gust());
       zoomInBtn.addEventListener("click", () => el.setZoom(currentZoom * 1.4));
@@ -514,34 +660,29 @@
         el.reset();
         el.setAttribute("pins", "rod");
         pinBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pins === "rod")));
+        refreshSnippet();
       });
 
       themeBtn.addEventListener("click", () => {
         const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
         el.setAttribute("theme", next);
-        themeBtn.textContent = next === "dark" ? "Light" : "Dark";
+        themeBtn.textContent = next === "dark" ? "Light wall" : "Dark wall";
       });
 
-      copyBtn.addEventListener("click", async () => {
-        const attrs = [
-          `src="/your-image.png"`,
-          `fabric="${el.getAttribute("fabric") || "knit"}"`,
-          `pins="${el.getAttribute("pins") || "rod"}"`,
-          `wind="${el.getAttribute("wind") || "calm"}"`,
-        ];
-        if (paletteSelect.value) {
-          attrs.push(`palette="${paletteSelect.value}"`);
-          if (ditherSelect.value !== "none") attrs.push(`dither="${ditherSelect.value}"`);
-        }
-        attrs.push("show-pins", "zoomable");
-        const snippet = `<knit-cloth ${attrs.join(" ")}></knit-cloth>`;
+      codeBtn.addEventListener("click", () => {
+        const open = snippetBar.classList.toggle("open");
+        codeBtn.setAttribute("aria-pressed", String(open));
+        refreshSnippet();
+      });
+
+      copyNowBtn.addEventListener("click", async () => {
         try {
-          await navigator.clipboard.writeText(snippet);
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = "Copy HTML"; }, 1400);
+          await navigator.clipboard.writeText(buildSnippet());
+          copyNowBtn.textContent = "Copied";
+          setTimeout(() => { copyNowBtn.textContent = "Copy"; }, 1300);
         } catch {
-          copyBtn.textContent = snippet;
+          copyNowBtn.textContent = "Select";
         }
       });
 
@@ -579,7 +720,61 @@
         }
       });
 
-      applyArtwork("crest");
+      // Support URL query params (e.g. ?theme=light&fabric=weave&art=fairisle) for direct links & screenshots
+      const qs = new URLSearchParams(location.search);
+      const qTheme = qs.get("theme");
+      if (qTheme === "light" || qTheme === "dark") {
+        document.documentElement.setAttribute("data-theme", qTheme);
+        el.setAttribute("theme", qTheme);
+        themeBtn.textContent = qTheme === "dark" ? "Light wall" : "Dark wall";
+      }
+      const qArt = qs.get("art");
+      if (qArt && qArt in presets) artSelect.value = qArt;
+      applyArtwork(artSelect.value);
+      const qFabric = qs.get("fabric");
+      if (qFabric && ["knit", "cross", "weave", "filet"].includes(qFabric)) setFabric(qFabric);
+      if (qs.get("pins") === "corners") {
+        el.setAttribute("pins", "corners");
+        pinBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pins === "corners")));
+      }
+      if (qs.get("wind") === "gale" || qs.get("wind") === "breeze") {
+        el.setAttribute("wind", qs.get("wind"));
+        windBtn.textContent = qs.get("wind")[0].toUpperCase() + qs.get("wind").slice(1);
+      }
+      if (qs.get("pose") === "drape") {
+        el.addEventListener("knit-load", () => {
+          const ctrl = el.clothController;
+          if (!ctrl) return;
+          const c = ctrl.cloth;
+          // Unpin top-right brass pin & sweep a natural sculptural 3D fold across the lower corner
+          const pins = c.getPinMarkers();
+          if (pins.length) c.setPinned(pins[pins.length - 1].index, false);
+          c.triggerGust();
+          c.beginGrab(0.86, -c.height * 0.42, 99);
+          for (let f = 1; f <= 44; f++) {
+            const u = f / 44;
+            c.step(f / 60, 1 / 60, {
+              id: 99,
+              x: 0.86 - 0.62 * u,
+              y: -c.height * 0.42 + c.height * 0.34 * u,
+              vx: 0,
+              vy: 0,
+              down: true,
+            });
+          }
+          c.endGrab(99);
+          for (let f = 45; f <= 52; f++) c.step(f / 60, 1 / 60, null);
+          ctrl.renderOnce();
+        }, { once: true });
+      }
+      if (qs.get("bare") === "1") {
+        document.querySelector(".topbar").style.display = "none";
+        document.querySelector(".dock-wrap").style.display = "none";
+        document.querySelector(".stage-hint").style.display = "none";
+        el.style.width = "100vw";
+        el.style.height = "100dvh";
+      }
+      refreshSnippet();
     </script>
   </body>
 </html>
