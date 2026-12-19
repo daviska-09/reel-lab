@@ -54,7 +54,7 @@
 
       body {
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto auto;
+        grid-template-rows: auto 1fr auto auto;
         grid-template-columns: minmax(0, 1fr);
         overflow-x: hidden;
         min-height: 100dvh;
@@ -135,9 +135,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        min-height: 0;
         padding: 0 1.25rem 0.5rem;
-        overflow: hidden;
+        overflow: visible;
       }
 
       .exhibit {
@@ -150,6 +149,7 @@
         display: block;
         width: 100%;
         height: min(64dvh, 620px);
+        min-height: 280px;
         aspect-ratio: auto;
       }
 
