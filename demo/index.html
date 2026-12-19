@@ -54,10 +54,10 @@
 
       body {
         display: grid;
-        grid-template-rows: auto 1fr auto auto;
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
         grid-template-columns: minmax(0, 1fr);
         overflow-x: hidden;
-        min-height: 100dvh;
+        height: 100dvh;
         transition: background 220ms ease, color 220ms ease;
       }
 
@@ -70,7 +70,7 @@
         align-items: flex-end;
         justify-content: space-between;
         gap: 0.75rem 1.5rem;
-        padding: 1.75rem 2.5rem 1.25rem;
+        padding: 1.25rem 2.5rem 0.75rem;
       }
 
       .brand { display: flex; flex-direction: column; gap: 0.4rem; }
@@ -86,7 +86,7 @@
       .brand h1 {
         margin: 0;
         font-family: var(--font-serif);
-        font-size: clamp(2rem, 4.5vw, 3.25rem);
+        font-size: clamp(1.9rem, 3.6vw, 2.75rem);
         font-weight: 400;
         line-height: 1;
       }
@@ -135,11 +135,15 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        padding: 0 1.25rem 0.5rem;
+        min-height: 0;
+        padding: 0 1.25rem;
         overflow: visible;
       }
 
+      /* On laptop/desktop the cloth takes whatever height is left, so nothing scrolls */
       .exhibit {
+        flex: 1 1 auto;
+        min-height: 0;
         border-top: 1px solid var(--border);
         border-bottom: 1px solid var(--border);
         width: min(96vw, 1180px);
@@ -148,14 +152,20 @@
       knit-cloth {
         display: block;
         width: 100%;
-        height: min(64dvh, 620px);
-        min-height: 280px;
+        height: 100%;
         aspect-ratio: auto;
+      }
+
+      /* Phones and very short windows (e.g. heavy browser zoom): scroll instead of squashing */
+      @media (max-width: 720px), (max-height: 520px) {
+        body { height: auto; min-height: 100dvh; grid-template-rows: auto auto auto auto; }
+        .exhibit { flex: none; }
+        knit-cloth { height: min(60dvh, 520px); min-height: 280px; }
       }
 
       /* Control panel */
       .dock-wrap {
-        padding: 0.75rem 1rem 1.25rem;
+        padding: 0.6rem 1rem 0.75rem;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -475,7 +485,7 @@
         With thanks to
         <a href="https://jackoregankenny.com" target="_blank" rel="noreferrer">Jack O'Regan Kenny</a>
       </span>
-      <a href="https://reelmuseum.com/about" target="_blank" rel="noreferrer">about</a>
+      <a href="https://reelmuseum.com/about?from=reel-lab" target="_blank" rel="noreferrer">about</a>
     </footer>
 
     <dialog class="pattern-dialog" id="patternDialog" aria-labelledby="patternTitle">
