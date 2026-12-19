@@ -128,7 +128,7 @@
       }
       #themeBtn:hover { background: none; }
 
-      /* Exhibit: cloth with museum caption */
+      /* Exhibit */
       main {
         position: relative;
         display: flex;
@@ -151,23 +151,6 @@
         height: min(64dvh, 620px);
         min-height: 280px;
         aspect-ratio: auto;
-      }
-
-      .caption {
-        margin: 0.75rem 0 0;
-        font-size: 0.75rem;
-        font-style: italic;
-        text-align: center;
-        color: color-mix(in srgb, var(--muted-foreground) 85%, transparent);
-      }
-
-      .stage-hint {
-        margin: 0.35rem 0 0;
-        font-size: 0.68rem;
-        letter-spacing: 0.1em;
-        text-transform: uppercase;
-        color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
-        text-align: center;
       }
 
       /* Control panel */
@@ -376,7 +359,6 @@
       @media (max-width: 720px) {
         .topbar { padding: 1.25rem 1.5rem 1rem; }
         .site-footer { padding: 0.75rem 1.5rem; }
-        .stage-hint { display: none; }
         .group { border-right: 0; padding: 0 0.15rem; flex-wrap: wrap; justify-content: center; }
         .exhibit { width: 100%; }
         knit-cloth { height: min(52dvh, 420px); }
@@ -409,8 +391,6 @@
           zoomable
         ></knit-cloth>
       </div>
-      <p class="caption" id="caption">millefleurs crest, knitted in wool. hung from a rod.</p>
-      <p class="stage-hint">Drag to fold · two-finger stretch · scroll to 12× · drop any image</p>
     </main>
     <div class="dock-wrap">
       <div class="snippet-bar" id="snippetBar">
@@ -573,20 +553,8 @@
         return `<knit-cloth ${attrs.join(" ")}></knit-cloth>`;
       }
 
-      const captionEl = document.getElementById("caption");
-      const fabricNames = { knit: "knitted in wool", cross: "cross-stitched on aida", weave: "woven as gobelins tapestry", filet: "worked in filet lace" };
-      const pinNames = { rod: "hung from a rod", corners: "pinned at two corners", frame: "pinned at four corners" };
-
-      function refreshCaption() {
-        const art = uploadedUrl ? "your image" : artSelect.options[artSelect.selectedIndex].text.toLowerCase();
-        const fabric = fabricNames[el.getAttribute("fabric")] ?? "knitted in wool";
-        const pins = pinNames[el.getAttribute("pins")] ?? "let fall";
-        captionEl.textContent = `${art}, ${fabric}. ${pins}.`;
-      }
-
       function refreshSnippet() {
         snippetCode.textContent = buildSnippet();
-        refreshCaption();
       }
 
       // --- Pattern chart: turns the cloth's current stitch grid into a printable chart ---
@@ -1096,7 +1064,6 @@
       dropBtn.addEventListener("click", () => {
         el.unpinAll();
         pinBtns.forEach((b) => b.setAttribute("aria-pressed", "false"));
-        captionEl.textContent = captionEl.textContent.replace(/[^.]+\.$/, " fallen to the floor.");
       });
 
       const winds = ["calm", "breeze", "gale"];
@@ -1148,7 +1115,6 @@
         el.source = null;
         el.setAttribute("cols", "150");
         el.setAttribute("src", uploadedUrl);
-        refreshCaption();
       }
 
       fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0]));
@@ -1228,8 +1194,6 @@
       if (qs.get("bare") === "1") {
         document.querySelector(".topbar").style.display = "none";
         document.querySelector(".dock-wrap").style.display = "none";
-        document.querySelector(".stage-hint").style.display = "none";
-        document.querySelector(".caption").style.display = "none";
         document.querySelector(".site-footer").style.display = "none";
         document.querySelector(".exhibit").style.border = "0";
         document.querySelector("main").style.padding = "0";
