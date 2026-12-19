@@ -10,6 +10,7 @@ import {
 import {
   type DitherMode,
   type FiletAlphaMode,
+  type StitchGrid,
   type StitchSource,
   type StitchSourceOptions,
   YARN_PALETTES,
@@ -110,6 +111,7 @@ export class KnitClothElement extends BaseHTMLElement {
   private pinLayerEl: HTMLDivElement | null = null;
   private customSource: StitchSource | null = null;
   private statsCb: ((stats: KnitFrameStats) => void) | null = null;
+  private loadedGrid: StitchGrid | null = null;
 
   constructor() {
     super();
@@ -131,6 +133,14 @@ export class KnitClothElement extends BaseHTMLElement {
 
   get clothController(): KnitClothController | null {
     return this.controller;
+  }
+
+  /**
+   * The stitch grid currently on the cloth (after resampling, palette and dither),
+   * or `null` before the first source loads. Animated sources update it in place.
+   */
+  get stitchGrid(): StitchGrid | null {
+    return this.loadedGrid;
   }
 
   get source(): StitchSource | null {
@@ -289,6 +299,7 @@ export class KnitClothElement extends BaseHTMLElement {
       pinContainer: showPins ? this.pinLayerEl : null,
       onStats: this.statsCb ?? undefined,
       onLoad: (grid) => {
+        this.loadedGrid = grid;
         this.dispatchEvent(new CustomEvent("knit-load", { detail: { cols: grid.cols, rows: grid.rows } }));
       },
       onError: (error) => {

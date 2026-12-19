@@ -1,154 +1,182 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>knit-cloth — 3D WebGL Cloth Physics &amp; Procedural Textile Shaders</title>
+    <title>Reel Lab</title>
     <meta
       name="description"
       content="Zero-dependency 3D WebGL cloth physics and procedural knit, cross-stitch, Gobelins tapestry weave, and 1913 filet lace shaders with a drop-in <knit-cloth> Web Component."
     />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Playfair+Display:ital,wght@0,400;0,500;1,400&display=swap"
+    />
     <style>
+      /* Reel Museum house style: warm paper ground, Playfair Display + Inter, sage accent */
       :root {
-        --bg: #11100f;
-        --bg-radial: radial-gradient(ellipse 75% 65% at 50% 42%, #1d1b18 0%, #11100f 72%);
-        --dock-bg: rgb(22 20 18 / 0.86);
-        --surface: rgb(32 29 25 / 0.78);
-        --surface-hover: rgb(46 41 35 / 0.92);
-        --surface-active: #efe8da;
-        --text-active: #151311;
-        --border: rgb(255 245 225 / 0.09);
-        --border-strong: rgb(255 245 225 / 0.22);
-        --text: #f0ebe1;
-        --muted: #9c9385;
-        --accent: #d8ae58;
-        --shadow: 0 18px 50px rgb(0 0 0 / 0.55);
+        --background: hsl(50 33% 97%);
+        --foreground: hsl(0 0% 12%);
+        --muted: hsl(50 15% 92%);
+        --muted-foreground: hsl(0 0% 45%);
+        --secondary: hsl(50 20% 94%);
+        --border: hsl(40 15% 88%);
+        --accent: hsl(152 30% 42%);
+        --teal: #3aacac;
+        --radius: 0.25rem;
+        --bar-bg: hsl(50 33% 97% / 0.8);
+        --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+        --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       }
-      html[data-theme="light"] {
-        --bg: #f4efe6;
-        --bg-radial: radial-gradient(ellipse 75% 65% at 50% 42%, #faf7f1 0%, #ede6d8 78%);
-        --dock-bg: rgb(250 246 239 / 0.88);
-        --surface: rgb(235 228 214 / 0.75);
-        --surface-hover: rgb(224 215 198 / 0.95);
-        --surface-active: #1c1916;
-        --text-active: #f7f3eb;
-        --border: rgb(40 32 20 / 0.11);
-        --border-strong: rgb(40 32 20 / 0.28);
-        --text: #1c1916;
-        --muted: #696054;
-        --accent: #8f641c;
-        --shadow: 0 14px 40px rgb(42 32 18 / 0.14);
+      html[data-theme="dark"] {
+        --background: hsl(40 8% 8%);
+        --foreground: hsl(45 25% 92%);
+        --muted: hsl(40 6% 15%);
+        --muted-foreground: hsl(40 8% 60%);
+        --secondary: hsl(40 6% 12%);
+        --border: hsl(40 8% 20%);
+        --accent: hsl(152 30% 56%);
+        --bar-bg: hsl(40 8% 8% / 0.8);
       }
 
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
         height: 100%;
-        background: var(--bg);
-        color: var(--text);
-        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: var(--background);
+        color: var(--foreground);
+        font-family: var(--font-sans);
         -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
       }
 
       body {
-        background: var(--bg-radial);
         display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
+        grid-template-columns: minmax(0, 1fr);
+        overflow-x: hidden;
         min-height: 100dvh;
         transition: background 220ms ease, color 220ms ease;
       }
 
-      /* Editorial museum top bar */
+      a { color: inherit; }
+
+      /* Header: serif wordmark, small tracked nav */
       .topbar {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
+        align-items: flex-end;
         justify-content: space-between;
-        gap: 0.65rem 1.25rem;
-        padding: 0.85rem 1.5rem;
-        border-bottom: 1px solid var(--border);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        gap: 0.75rem 1.5rem;
+        padding: 1.75rem 2.5rem 1.25rem;
       }
 
-      .brand {
-        display: flex;
-        align-items: baseline;
-        gap: 0.85rem;
+      .brand { display: flex; flex-direction: column; gap: 0.4rem; }
+
+      .eyebrow {
+        margin: 0;
+        font-size: 0.7rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted-foreground);
       }
 
       .brand h1 {
         margin: 0;
-        font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
-        font-size: 1.32rem;
+        font-family: var(--font-serif);
+        font-size: clamp(2rem, 4.5vw, 3.25rem);
         font-weight: 400;
-        letter-spacing: -0.02em;
+        line-height: 1;
       }
 
-      .brand-tag {
-        font: 400 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: var(--muted);
-        padding: 0.24rem 0.5rem;
-        border-radius: 999px;
-        border: 1px solid var(--border);
+      .brand-sub {
+        margin: 0.35rem 0 0;
+        font-family: var(--font-serif);
+        font-size: 1.05rem;
+        color: color-mix(in srgb, var(--foreground) 70%, transparent);
       }
 
       .topbar-right {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.5rem 0.85rem;
-        font: 400 0.75rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+        gap: 0.5rem 1.25rem;
+        font-size: 0.75rem;
+        letter-spacing: 0.025em;
       }
 
       .stats {
-        color: var(--muted);
+        color: var(--muted-foreground);
         font-variant-numeric: tabular-nums;
       }
 
       .nav-link {
-        color: var(--muted);
+        color: var(--muted-foreground);
         text-decoration: none;
-        transition: color 140ms ease;
+        transition: color 150ms ease;
       }
-      .nav-link:hover { color: var(--text); }
+      .nav-link:hover { color: var(--foreground); }
 
-      /* Center gallery stage */
+      #themeBtn {
+        background: none;
+        border: 0;
+        padding: 0;
+        font-size: 0.75rem;
+        letter-spacing: 0.025em;
+      }
+      #themeBtn:hover { background: none; }
+
+      /* Exhibit: cloth with museum caption */
       main {
         position: relative;
-        display: grid;
-        place-items: center;
-        min-height: 0;
-        padding: 0.5rem 1.25rem 0.75rem;
-        overflow: hidden;
-      }
-
-      knit-cloth {
-        width: min(96vw, 1180px);
-        height: min(72dvh, 660px);
-        aspect-ratio: auto;
-      }
-
-      .stage-hint {
-        position: absolute;
-        bottom: 0.55rem;
-        left: 50%;
-        transform: translateX(-50%);
-        font: 400 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: var(--muted);
-        letter-spacing: 0.01em;
-        white-space: nowrap;
-        pointer-events: none;
-        opacity: 0.78;
-      }
-
-      /* Floating studio dock */
-      .dock-wrap {
-        padding: 0 1rem 1rem;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 0.55rem;
+        justify-content: center;
+        min-height: 0;
+        padding: 0 1.25rem 0.5rem;
+        overflow: hidden;
+      }
+
+      .exhibit {
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+        width: min(96vw, 1180px);
+      }
+
+      knit-cloth {
+        display: block;
+        width: 100%;
+        height: min(64dvh, 620px);
+        aspect-ratio: auto;
+      }
+
+      .caption {
+        margin: 0.75rem 0 0;
+        font-size: 0.75rem;
+        font-style: italic;
+        text-align: center;
+        color: color-mix(in srgb, var(--muted-foreground) 85%, transparent);
+      }
+
+      .stage-hint {
+        margin: 0.35rem 0 0;
+        font-size: 0.68rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+        text-align: center;
+      }
+
+      /* Control panel */
+      .dock-wrap {
+        padding: 0.75rem 1rem 1.25rem;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.6rem;
       }
 
       .dock {
@@ -156,100 +184,189 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: center;
-        gap: 0.28rem 0.34rem;
-        padding: 0.44rem 0.58rem;
-        border-radius: 13px;
-        background: var(--dock-bg);
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+        gap: 0.5rem 0.25rem;
         max-width: min(98vw, 1320px);
       }
 
       .group {
         display: inline-flex;
         align-items: center;
-        gap: 0.16rem;
-        padding-right: 0.34rem;
+        gap: 0.2rem;
+        padding: 0 0.4rem;
         border-right: 1px solid var(--border);
       }
-      .group:last-child {
-        padding-right: 0;
-        border-right: 0;
-      }
+      .group:last-child { border-right: 0; }
 
       button, select, label.btn {
-        font: 500 0.7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
-        padding: 0.4rem 0.5rem;
-        border-radius: 7px;
-        border: 1px solid transparent;
-        background: var(--surface);
-        color: var(--muted);
+        font: 400 0.75rem/1 var(--font-sans);
+        letter-spacing: 0.025em;
+        padding: 0.4rem 0.55rem;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+        background: var(--background);
+        color: var(--muted-foreground);
         cursor: pointer;
-        transition:
-          color 130ms ease,
-          background-color 130ms ease,
-          border-color 130ms ease,
-          transform 100ms ease;
+        transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
       }
 
-      select {
-        color: var(--text);
-        border-color: var(--border);
-      }
+      select { color: var(--foreground); }
 
       button:hover, select:hover, label.btn:hover {
-        color: var(--text);
-        background: var(--surface-hover);
-        border-color: var(--border-strong);
+        color: var(--foreground);
+        background: var(--muted);
+      }
+
+      button:focus-visible, select:focus-visible, label.btn:focus-within {
+        outline: none;
+        box-shadow: 0 0 0 1px var(--accent);
       }
 
       button[aria-pressed="true"] {
-        background: var(--surface-active);
-        color: var(--text-active);
-        border-color: transparent;
+        background: var(--foreground);
+        color: var(--background);
+        border-color: var(--foreground);
       }
+
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button.primary:hover {
+        background: color-mix(in srgb, var(--accent) 85%, black);
+        border-color: color-mix(in srgb, var(--accent) 85%, black);
+        color: #fff;
+      }
+      button:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+
+      /* Pattern chart popup */
+      .pattern-dialog {
+        width: min(92vw, 980px);
+        max-height: 92dvh;
+        padding: 1.5rem 1.75rem 1.25rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--background);
+        color: var(--foreground);
+        box-shadow: 0 24px 60px rgb(0 0 0 / 0.25);
+      }
+      .pattern-dialog[open] { display: flex; flex-direction: column; gap: 0.9rem; }
+      .pattern-dialog::backdrop {
+        background: rgb(0 0 0 / 0.52);
+        backdrop-filter: blur(2px) saturate(0.5);
+        -webkit-backdrop-filter: blur(2px) saturate(0.5);
+      }
+      .pd-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+      .pd-head h2 {
+        margin: 0.3rem 0 0;
+        font: 400 clamp(1.4rem, 3vw, 1.9rem)/1.15 var(--font-serif);
+      }
+      .pd-meta { margin: 0.3rem 0 0; font-size: 0.75rem; color: var(--muted-foreground); }
+      .pd-close {
+        border: 0;
+        background: none;
+        font-size: 1.4rem;
+        line-height: 1;
+        padding: 0.15rem 0.35rem;
+      }
+      .pd-close:hover { background: none; }
+      .pd-chart {
+        min-height: 0;
+        overflow: auto;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: #fbfaf5;
+        display: flex;
+        justify-content: center;
+      }
+      .pd-chart canvas {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        max-height: 62dvh;
+        object-fit: contain;
+      }
+      .pd-note { margin: 0; font-size: 0.75rem; font-style: italic; color: var(--muted-foreground); text-align: center; }
+      .pd-note:empty { display: none; }
+      .pd-actions { display: flex; justify-content: center; }
+      .pd-actions button { font-size: 0.8rem; padding: 0.6rem 1.1rem; }
 
       .zoom-val {
         min-width: 2.5rem;
         text-align: center;
-        font: 500 0.73rem/1 ui-monospace, monospace;
-        color: var(--text);
+        font-size: 0.75rem;
+        color: var(--foreground);
         font-variant-numeric: tabular-nums;
       }
 
-      /* Live embed snippet bar */
+      /* Live embed snippet */
       .snippet-bar {
         display: none;
         align-items: center;
-        gap: 0.65rem;
-        padding: 0.5rem 0.8rem;
-        border-radius: 10px;
-        background: var(--dock-bg);
+        gap: 0.75rem;
+        padding: 0.5rem 0.75rem;
+        border-radius: var(--radius);
+        background: var(--secondary);
         border: 1px solid var(--border);
-        box-shadow: var(--shadow);
         max-width: min(96vw, 960px);
       }
       .snippet-bar.open { display: flex; }
 
       .snippet-bar code {
-        font: 400 0.73rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: var(--text);
+        font: 400 0.73rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--foreground);
         overflow-x: auto;
         white-space: nowrap;
       }
+
+      /* Footer bar */
+      .site-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.75rem 2.5rem;
+        background: var(--bar-bg);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+        border-top: 1px solid var(--border);
+        font-size: 0.75rem;
+        letter-spacing: 0.025em;
+      }
+      .site-footer a {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--teal);
+        text-decoration: none;
+        transition: opacity 150ms ease;
+      }
+      .site-footer a:hover { opacity: 0.7; }
+      .site-footer { flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+      .site-footer .credit { color: var(--muted-foreground); }
+      .site-footer .credit a { display: inline; color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--border); }
+      .site-footer .credit a:hover { opacity: 1; text-decoration-color: currentColor; }
+      .whorl {
+        width: 1.25rem;
+        height: 1.25rem;
+        object-fit: contain;
+        opacity: 0.8;
+        animation: spin 8s linear infinite;
+      }
+      html[data-theme="dark"] .whorl { filter: brightness(0) invert(1); }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { .whorl { animation: none; } }
 
       .drop-overlay {
         position: fixed;
         inset: 0;
         display: none;
         place-items: center;
-        background: rgb(14 12 10 / 0.86);
-        border: 2px dashed var(--accent);
-        color: #f4efe6;
-        font: 400 1.25rem/1.4 Georgia, serif;
-        letter-spacing: -0.01em;
+        background: rgb(0 0 0 / 0.52);
+        backdrop-filter: blur(2px) saturate(0.5);
+        -webkit-backdrop-filter: blur(2px) saturate(0.5);
+        color: #fff;
+        font: 400 clamp(1.25rem, 3vw, 1.75rem)/1.4 var(--font-serif);
+        letter-spacing: 0.04em;
         pointer-events: none;
         z-index: 30;
       }
@@ -257,41 +374,44 @@
       input[type="file"] { display: none; }
 
       @media (max-width: 720px) {
-        .topbar { padding: 0.7rem 1rem; }
+        .topbar { padding: 1.25rem 1.5rem 1rem; }
+        .site-footer { padding: 0.75rem 1.5rem; }
         .stage-hint { display: none; }
-        .group { border-right: 0; padding-right: 0; }
+        .group { border-right: 0; padding: 0 0.15rem; flex-wrap: wrap; justify-content: center; }
+        .exhibit { width: 100%; }
+        knit-cloth { height: min(52dvh, 420px); }
       }
     </style>
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <h1>knit-cloth</h1>
-        <span class="brand-tag">0 deps · ~28 KB gzip · WebGL</span>
+        <p class="eyebrow">A digital textile study</p>
+        <h1>Reel Lab</h1>
+        <p class="brand-sub">Upload an image or reference sample to begin</p>
       </div>
-      <div class="topbar-right">
+      <nav class="topbar-right">
         <span class="stats" id="statsReadout">60 fps · 32×20 mesh</span>
-        <button type="button" id="themeBtn" title="Toggle dark/light gallery wall">Light wall</button>
-        <a class="nav-link" href="https://jackoregankenny.com/toys/knit-cloth/" target="_blank" rel="noreferrer">Gallery</a>
-        <a class="nav-link" href="https://github.com/jackoregankenny/knit-cloth#readme" target="_blank" rel="noreferrer">Docs</a>
-        <a class="nav-link" href="https://github.com/jackoregankenny/knit-cloth" target="_blank" rel="noreferrer">GitHub ↗</a>
-      </div>
+        <button type="button" id="themeBtn" class="nav-link" title="Toggle light/dark gallery wall">dark wall</button>
+        <a class="nav-link" href="https://jackoregankenny.com/toys/knit-cloth/" target="_blank" rel="noreferrer">gallery</a>
+      </nav>
     </header>
 
     <main>
-      <knit-cloth
-        id="cloth"
-        fabric="knit"
-        pins="rod"
-        wind="calm"
-        theme="dark"
-        dither="atkinson"
-        show-pins
-        zoomable
-      ></knit-cloth>
-      <span class="stage-hint">Drag cloth to fold · Two-finger stretch on touch · Click brass pins · Scroll to 12× macro · Drop any image</span>
+      <div class="exhibit">
+        <knit-cloth
+          id="cloth"
+          fabric="knit"
+          pins="rod"
+          wind="calm"
+          theme="light"
+          dither="atkinson"
+          zoomable
+        ></knit-cloth>
+      </div>
+      <p class="caption" id="caption">millefleurs crest, knitted in wool. hung from a rod.</p>
+      <p class="stage-hint">Drag to fold · two-finger stretch · scroll to 12× · drop any image</p>
     </main>
-
     <div class="dock-wrap">
       <div class="snippet-bar" id="snippetBar">
         <code id="snippetCode"></code>
@@ -359,8 +479,43 @@
           <button type="button" id="resetBtn" title="Reset cloth & zoom (0)">Reset</button>
           <button type="button" id="codeBtn" aria-pressed="false" title="Show live <knit-cloth> HTML snippet">&lt;/&gt;</button>
         </div>
+
+        <div class="group">
+          <button type="button" id="patternBtn" class="primary" disabled title="Open a stitch chart of the current settings (P)">Pattern ↓</button>
+        </div>
       </div>
     </div>
+
+    <footer class="site-footer">
+      <a href="https://reelmuseum.com/" target="_blank" rel="noreferrer">
+        <img class="whorl" src="https://reelmuseum.com/whorl.png" alt="" />
+        <span>Reel Museum 2026</span>
+      </a>
+      <span class="credit">
+        Built on
+        <a href="https://github.com/jackoregankenny/knit-cloth" target="_blank" rel="noreferrer">knit-cloth</a>
+        by <a href="https://jackoregankenny.com" target="_blank" rel="noreferrer">Jack O'Regan Kenny</a>
+      </span>
+      <a href="https://reelmuseum.com/about" target="_blank" rel="noreferrer">about</a>
+    </footer>
+
+    <dialog class="pattern-dialog" id="patternDialog" aria-labelledby="patternTitle">
+      <div class="pd-head">
+        <div>
+          <p class="eyebrow" id="patternEyebrow">Pattern chart</p>
+          <h2 id="patternTitle">Millefleurs crest</h2>
+          <p class="pd-meta" id="patternMeta"></p>
+        </div>
+        <button type="button" class="pd-close" id="patternClose" aria-label="Close">×</button>
+      </div>
+      <div class="pd-chart">
+        <canvas id="patternCanvas"></canvas>
+      </div>
+      <p class="pd-note" id="patternNote"></p>
+      <div class="pd-actions">
+        <button type="button" class="primary" id="patternDownload">Download pattern (PNG)</button>
+      </div>
+    </dialog>
 
     <div class="drop-overlay">Drop any PNG, JPG, or SVG to knit it in 3D</div>
 
@@ -414,13 +569,284 @@
           attrs.push(`palette="${paletteSelect.value}"`);
           if (ditherSelect.value !== "none") attrs.push(`dither="${ditherSelect.value}"`);
         }
-        attrs.push("show-pins", "zoomable");
+        attrs.push("zoomable");
         return `<knit-cloth ${attrs.join(" ")}></knit-cloth>`;
+      }
+
+      const captionEl = document.getElementById("caption");
+      const fabricNames = { knit: "knitted in wool", cross: "cross-stitched on aida", weave: "woven as gobelins tapestry", filet: "worked in filet lace" };
+      const pinNames = { rod: "hung from a rod", corners: "pinned at two corners", frame: "pinned at four corners" };
+
+      function refreshCaption() {
+        const art = uploadedUrl ? "your image" : artSelect.options[artSelect.selectedIndex].text.toLowerCase();
+        const fabric = fabricNames[el.getAttribute("fabric")] ?? "knitted in wool";
+        const pins = pinNames[el.getAttribute("pins")] ?? "let fall";
+        captionEl.textContent = `${art}, ${fabric}. ${pins}.`;
       }
 
       function refreshSnippet() {
         snippetCode.textContent = buildSnippet();
+        refreshCaption();
       }
+
+      // --- Pattern chart: turns the cloth's current stitch grid into a printable chart ---
+      const patternBtn = document.getElementById("patternBtn");
+      const patternDialog = document.getElementById("patternDialog");
+      const patternCanvas = document.getElementById("patternCanvas");
+      const patternTitle = document.getElementById("patternTitle");
+      const patternEyebrow = document.getElementById("patternEyebrow");
+      const patternMeta = document.getElementById("patternMeta");
+      const patternNote = document.getElementById("patternNote");
+      const patternDownload = document.getElementById("patternDownload");
+      const patternClose = document.getElementById("patternClose");
+
+      const MAX_CHART_COLOURS = 16;
+      const SYMBOLS = ["×", "●", "▲", "■", "◆", "○", "△", "□", "◇", "★", "+", "−", "/", "\\", "=", "#"];
+      const craftNames = { knit: "Knitting chart", cross: "Cross-stitch chart", weave: "Tapestry cartoon", filet: "Filet lace chart" };
+      const CHART_INK = "#1f1f1f";
+      const CHART_PAPER = "#fbfaf5";
+
+      const toHex = ([r, g, b]) => "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+      const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+      // Median-cut: reduce a photo-like grid to a stitchable number of yarn colours.
+      function medianCut(pixels, n) {
+        let boxes = [pixels];
+        while (boxes.length < n) {
+          let bi = -1, bestRange = 0, bestCh = 0;
+          boxes.forEach((box, i) => {
+            if (box.length < 2) return;
+            for (let ch = 0; ch < 3; ch++) {
+              let lo = 255, hi = 0;
+              for (const p of box) { if (p[ch] < lo) lo = p[ch]; if (p[ch] > hi) hi = p[ch]; }
+              if (hi - lo > bestRange) { bestRange = hi - lo; bi = i; bestCh = ch; }
+            }
+          });
+          if (bi < 0 || bestRange < 6) break;
+          const box = boxes[bi].sort((a, b) => a[bestCh] - b[bestCh]);
+          const mid = box.length >> 1;
+          boxes.splice(bi, 1, box.slice(0, mid), box.slice(mid));
+        }
+        return boxes.map((box) => {
+          let r = 0, g = 0, b = 0;
+          for (const p of box) { r += p[0]; g += p[1]; b += p[2]; }
+          return [Math.round(r / box.length), Math.round(g / box.length), Math.round(b / box.length)];
+        });
+      }
+
+      function nearest(colour, palette) {
+        let best = 0, bestD = Infinity;
+        for (let i = 0; i < palette.length; i++) {
+          const c = palette[i];
+          const d = (colour[0] - c[0]) ** 2 + (colour[1] - c[1]) ** 2 + (colour[2] - c[2]) ** 2;
+          if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+      }
+
+      /** Classify every stitch: index into the yarn key, or -1 for no stitch / open mesh. */
+      function analyseGrid(grid, fabric) {
+        const { cols, rows, data } = grid;
+        const cells = new Int16Array(cols * rows).fill(-1);
+        if (fabric === "filet") {
+          // Filet: solid (darned) blocks vs open net squares, worked in a single thread.
+          let solid = 0;
+          for (let i = 0; i < cols * rows; i++) {
+            if (data[i * 4 + 3] > 200) { cells[i] = 0; solid++; }
+          }
+          return { cells, key: [{ rgb: [31, 31, 31], count: solid, symbol: "■", label: "Solid block" }], simplified: false, open: cols * rows - solid };
+        }
+
+        const pixels = [];
+        const unique = new Map();
+        for (let i = 0; i < cols * rows; i++) {
+          if (data[i * 4 + 3] < 128) continue;
+          const px = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]];
+          pixels.push(px);
+          const k = (px[0] << 16) | (px[1] << 8) | px[2];
+          unique.set(k, px);
+        }
+        const simplified = unique.size > MAX_CHART_COLOURS;
+        const palette = simplified ? medianCut(pixels.slice(), MAX_CHART_COLOURS) : [...unique.values()];
+        const counts = new Array(palette.length).fill(0);
+        for (let i = 0; i < cols * rows; i++) {
+          if (data[i * 4 + 3] < 128) continue;
+          const idx = nearest([data[i * 4], data[i * 4 + 1], data[i * 4 + 2]], palette);
+          cells[i] = idx;
+          counts[idx]++;
+        }
+        // Order the key by how many stitches use each yarn, and drop unused colours.
+        const order = palette.map((_, i) => i).filter((i) => counts[i] > 0).sort((a, b) => counts[b] - counts[a]);
+        const remap = new Int16Array(palette.length).fill(-1);
+        order.forEach((old, i) => { remap[old] = i; });
+        for (let i = 0; i < cells.length; i++) if (cells[i] >= 0) cells[i] = remap[cells[i]];
+        const key = order.map((old, i) => ({ rgb: palette[old], count: counts[old], symbol: SYMBOLS[i % SYMBOLS.length], label: toHex(palette[old]) }));
+        return { cells, key, simplified, open: 0 };
+      }
+
+      function drawPattern(grid, fabric, title) {
+        const { cols, rows } = grid;
+        const { cells, key, simplified, open } = analyseGrid(grid, fabric);
+        const cell = Math.max(8, Math.min(18, Math.floor(2400 / Math.max(cols, rows))));
+        const showSymbols = fabric === "cross" && cell >= 9;
+        const s = Math.max(1, (cols * cell) / 900);
+        const px = (n) => `${Math.round(n * s)}px`;
+        const pad = 48 * s, headH = 76 * s, numW = 30 * s;
+        const chartW = cols * cell, chartH = rows * cell;
+        const legendCols = Math.max(1, Math.floor((chartW + numW * 2) / (210 * s)));
+        const legendItems = fabric === "filet" ? 2 : key.length;
+        const legendH = (40 + Math.ceil(legendItems / legendCols) * 30) * s;
+        const W = Math.round(Math.max(560, chartW + numW * 2 + pad * 2));
+        const H = Math.round(pad + headH + numW + chartH + numW + legendH + pad / 2);
+        const x0 = Math.round((W - chartW) / 2), y0 = Math.round(pad + headH + numW);
+
+        patternCanvas.width = W;
+        patternCanvas.height = H;
+        const g = patternCanvas.getContext("2d");
+        g.fillStyle = CHART_PAPER;
+        g.fillRect(0, 0, W, H);
+
+        // Heading
+        g.fillStyle = CHART_INK;
+        g.textBaseline = "alphabetic";
+        g.font = `400 ${px(30)} "Playfair Display", Georgia, serif`;
+        g.fillText(title, pad, pad + 28 * s);
+        g.fillStyle = "#737373";
+        g.font = `400 ${px(13)} "Inter", system-ui, sans-serif`;
+        g.fillText(`${craftNames[fabric] ?? "Chart"} · ${cols} × ${rows} stitches · Reel Lab`, pad, pad + 54 * s);
+
+        // Stitches
+        for (let y = 0; y < rows; y++) {
+          for (let x = 0; x < cols; x++) {
+            const k = cells[y * cols + x];
+            if (k < 0) continue;
+            const entry = key[k];
+            g.fillStyle = toHex(entry.rgb);
+            g.fillRect(x0 + x * cell, y0 + y * cell, cell, cell);
+            if (showSymbols) {
+              g.fillStyle = luma(entry.rgb) > 140 ? CHART_INK : "#ffffff";
+              g.font = `${Math.round(cell * 0.72)}px "Inter", system-ui, sans-serif`;
+              g.textAlign = "center";
+              g.textBaseline = "middle";
+              g.fillText(entry.symbol, x0 + x * cell + cell / 2, y0 + y * cell + cell / 2 + 0.5);
+            }
+          }
+        }
+        g.textAlign = "left";
+
+        // Grid lines: fine every stitch, bold every 10
+        g.lineWidth = 1;
+        for (let x = 0; x <= cols; x++) {
+          g.strokeStyle = x % 10 === 0 || x === cols ? "rgb(31 31 31 / 0.6)" : "rgb(31 31 31 / 0.14)";
+          g.beginPath(); g.moveTo(x0 + x * cell + 0.5, y0); g.lineTo(x0 + x * cell + 0.5, y0 + chartH); g.stroke();
+        }
+        for (let y = 0; y <= rows; y++) {
+          g.strokeStyle = y % 10 === 0 || y === rows ? "rgb(31 31 31 / 0.6)" : "rgb(31 31 31 / 0.14)";
+          g.beginPath(); g.moveTo(x0, y0 + y * cell + 0.5); g.lineTo(x0 + chartW, y0 + y * cell + 0.5); g.stroke();
+        }
+
+        // Stitch and row numbers every 10
+        g.fillStyle = "#737373";
+        g.font = `400 ${px(11)} "Inter", system-ui, sans-serif`;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        for (let x = 10; x <= cols; x += 10) {
+          g.fillText(String(x), x0 + x * cell - cell / 2, y0 - numW / 2);
+          g.fillText(String(x), x0 + x * cell - cell / 2, y0 + chartH + numW / 2);
+        }
+        for (let y = 10; y <= rows; y += 10) {
+          g.fillText(String(y), x0 - numW / 2, y0 + y * cell - cell / 2);
+          g.fillText(String(y), x0 + chartW + numW / 2, y0 + y * cell - cell / 2);
+        }
+        g.textAlign = "left";
+
+        // Yarn key
+        const ly = y0 + chartH + numW + 24 * s;
+        g.fillStyle = CHART_INK;
+        g.font = `500 ${px(11)} "Inter", system-ui, sans-serif`;
+        g.textBaseline = "alphabetic";
+        g.fillText(fabric === "filet" ? "KEY" : "YARN KEY", x0 - numW, ly);
+        const legend = fabric === "filet"
+          ? [
+              { rgb: [31, 31, 31], symbol: "", label: "Solid block (darned)", count: key[0].count },
+              { rgb: null, symbol: "", label: "Open mesh", count: open },
+            ]
+          : key;
+        legend.forEach((entry, i) => {
+          const lx = x0 - numW + (i % legendCols) * 210 * s;
+          const ry = ly + (14 + Math.floor(i / legendCols) * 30) * s;
+          if (entry.rgb) {
+            g.fillStyle = toHex(entry.rgb);
+            g.fillRect(lx, ry, 18 * s, 18 * s);
+          }
+          g.strokeStyle = "rgb(31 31 31 / 0.45)";
+          g.strokeRect(lx + 0.5, ry + 0.5, 18 * s - 1, 18 * s - 1);
+          if (fabric === "cross" && entry.rgb) {
+            g.fillStyle = luma(entry.rgb) > 140 ? CHART_INK : "#ffffff";
+            g.font = `${px(13)} "Inter", system-ui, sans-serif`;
+            g.textAlign = "center";
+            g.textBaseline = "middle";
+            g.fillText(entry.symbol, lx + 9 * s, ry + 9.5 * s);
+            g.textAlign = "left";
+          }
+          g.fillStyle = CHART_INK;
+          g.font = `400 ${px(12)} "Inter", system-ui, sans-serif`;
+          g.textBaseline = "middle";
+          g.fillText(entry.label, lx + 26 * s, ry + 9.5 * s);
+        });
+
+        return { key, simplified };
+      }
+
+      function patternTitleText() {
+        return uploadedUrl ? "Your image" : artSelect.options[artSelect.selectedIndex].text;
+      }
+
+      function openPattern() {
+        const live = el.stitchGrid;
+        if (!live) return;
+        // Snapshot so animated artwork doesn't change under the chart.
+        const grid = { cols: live.cols, rows: live.rows, data: new Uint8ClampedArray(live.data) };
+        const fabric = el.getAttribute("fabric") || "knit";
+        const title = patternTitleText();
+        const { key, simplified } = drawPattern(grid, fabric, title);
+        patternEyebrow.textContent = craftNames[fabric] ?? "Pattern chart";
+        patternTitle.textContent = title;
+        patternMeta.textContent = fabric === "filet"
+          ? `${grid.cols} × ${grid.rows} squares · single thread`
+          : `${grid.cols} × ${grid.rows} stitches · ${key.length} ${key.length === 1 ? "colour" : "colours"}`;
+        patternNote.textContent = fabric === "filet"
+          ? "Filled squares are darned blocks; empty squares are open mesh."
+          : simplified
+            ? ""
+            : paletteSelect.value
+              ? `Colours match the ${paletteSelect.options[paletteSelect.selectedIndex].text.toLowerCase()} palette.`
+              : "Colours taken directly from the artwork.";
+        patternDialog.showModal();
+      }
+
+      patternBtn.addEventListener("click", openPattern);
+      patternClose.addEventListener("click", () => patternDialog.close());
+      patternDialog.addEventListener("click", (e) => {
+        if (e.target === patternDialog) patternDialog.close();
+      });
+      el.addEventListener("knit-load", () => { patternBtn.disabled = false; });
+
+      patternDownload.addEventListener("click", () => {
+        const fabric = el.getAttribute("fabric") || "knit";
+        const slug = patternTitleText().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+        patternCanvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `reel-lab-${slug}-${fabric}-chart.png`;
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        }, "image/png");
+      });
 
       // --- 4 Built-in Procedural Studio Artworks ---
       function makeCrestCanvas() {
@@ -670,6 +1096,7 @@
       dropBtn.addEventListener("click", () => {
         el.unpinAll();
         pinBtns.forEach((b) => b.setAttribute("aria-pressed", "false"));
+        captionEl.textContent = captionEl.textContent.replace(/[^.]+\.$/, " fallen to the floor.");
       });
 
       const winds = ["calm", "breeze", "gale"];
@@ -695,7 +1122,7 @@
         const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", next);
         el.setAttribute("theme", next);
-        themeBtn.textContent = next === "dark" ? "Light wall" : "Dark wall";
+        themeBtn.textContent = next === "dark" ? "light wall" : "dark wall";
       });
 
       codeBtn.addEventListener("click", () => {
@@ -721,6 +1148,7 @@
         el.source = null;
         el.setAttribute("cols", "150");
         el.setAttribute("src", uploadedUrl);
+        refreshCaption();
       }
 
       fileInput.addEventListener("change", () => loadFile(fileInput.files?.[0]));
@@ -739,7 +1167,9 @@
 
       window.addEventListener("keydown", (e) => {
         if (e.target instanceof HTMLSelectElement || e.target instanceof HTMLInputElement) return;
-        if (e.key === "g" || e.key === "G") el.gust();
+        if (patternDialog.open) return;
+        if (e.key === "p" || e.key === "P") openPattern();
+        else if (e.key === "g" || e.key === "G") el.gust();
         else if (e.key === "0") resetBtn.click();
         else if (e.key === "f" || e.key === "F") {
           const order = ["knit", "cross", "weave", "filet"];
@@ -754,7 +1184,7 @@
       if (qTheme === "light" || qTheme === "dark") {
         document.documentElement.setAttribute("data-theme", qTheme);
         el.setAttribute("theme", qTheme);
-        themeBtn.textContent = qTheme === "dark" ? "Light wall" : "Dark wall";
+        themeBtn.textContent = qTheme === "dark" ? "light wall" : "dark wall";
       }
       const qArt = qs.get("art");
       if (qArt && qArt in presets) artSelect.value = qArt;
@@ -799,6 +1229,11 @@
         document.querySelector(".topbar").style.display = "none";
         document.querySelector(".dock-wrap").style.display = "none";
         document.querySelector(".stage-hint").style.display = "none";
+        document.querySelector(".caption").style.display = "none";
+        document.querySelector(".site-footer").style.display = "none";
+        document.querySelector(".exhibit").style.border = "0";
+        document.querySelector("main").style.padding = "0";
+        document.querySelector(".exhibit").style.width = "100vw";
         el.style.width = "100vw";
         el.style.height = "100dvh";
       }

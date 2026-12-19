@@ -79,6 +79,16 @@ Assign non-string sources to the `.source` property:
 el.source = myOffscreenCanvas; // HTMLCanvasElement | HTMLImageElement | HTMLVideoElement | ImageData | StitchGrid | AnimatedStitchSource
 ```
 
+### Reading back the stitches
+
+After `knit-load` fires, `el.stitchGrid` holds the `{ cols, rows, data }` grid currently on the cloth, after resampling, palette quantisation and dithering. Use it to build pattern charts or exports. Animated sources update it in place, so copy `data` if you need a snapshot.
+
+```js
+el.addEventListener("knit-load", () => {
+  const { cols, rows, data } = el.stitchGrid;
+});
+```
+
 ---
 
 ## Using `mountKnitCloth` in TypeScript / React
